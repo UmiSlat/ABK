@@ -23,10 +23,11 @@ module_index:
   - {"id": "abk_rekernel", "name": "Re-Kernel", "input": "use_rekernel", "values": ["true"], "targets": ["gki", "custom_source"]}
   - {"id": "abk_virtualization", "name": "Droidspaces", "input": "virtualization_support", "values": ["678", "345", "123", "on"], "targets": ["gki", "custom_source"]}
   - {"id": "abk_zram", "name": "ZRAM", "input": "use_zram", "values": ["true"], "targets": ["gki", "custom_source"]}
-  - {"id": "abk_control", "name": "ABK Control", "roots": ["Official", "BakaSU", "SukiSU"]}
+  - {"id": "abk_control", "name": "ABK Control", "roots": ["Official", "BakaSU", "SukiSU", "SukiSU-Nova"]}
   - {"id": "abk_root_bakasu", "name": "BakaSU", "input": "root.variant", "values": ["BakaSU"], "depends": ["abk_control"]}
   - {"id": "abk_root_kernelsu", "name": "KernelSU", "input": "root.variant", "values": ["Official"], "depends": ["abk_control"]}
   - {"id": "abk_root_sukisu", "name": "SukiSU", "input": "root.variant", "values": ["SukiSU"], "depends": ["abk_control"]}
+  - {"id": "abk_root_sukisu_nova", "name": "SukiSU-Nova", "input": "root.variant", "values": ["SukiSU-Nova"], "depends": ["abk_control"]}
   - {"id": "abk_packager_anykernel3", "name": "anykernel3", "input": "build.target", "values": ["oneplus"], "targets": ["oneplus"]}
   - {"id": "abk_packager_bundle", "name": "bundle", "input": "build.target", "values": ["gki", "custom_source"], "targets": ["gki", "custom_source"]}
   - {"id": "abk_kernel_custom_source", "name": "custom_source", "input": "build.target", "values": ["custom_source"], "targets": ["custom_source"]}

@@ -493,7 +493,7 @@ def test_rootless_oplus_uses_sdk_without_external_urls(tmp_path, monkeypatch):
     assert not (tmp_path / "unused").exists()
 
 
-@pytest.mark.parametrize("variant", ["Official", "BakaSU", "SukiSU"])
+@pytest.mark.parametrize("variant", ["Official", "BakaSU", "SukiSU", "SukiSU-Nova"])
 def test_provider_catalog(variant):
     import json
     import re

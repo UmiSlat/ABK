@@ -1,0 +1,12 @@
+id=abk_root_sukisu_nova
+name=SukiSU-Nova
+version=v3.0.0
+versionCode=1
+priority=100
+rootRepository=https://github.com/SukiSU-Nova/SukiSU-Nova.git
+rootCommit=c60f21b9e00e35e898f8d21e0612465b76b9beec
+abkSchema=1
+abkType=root
+abkVariant=SukiSU-Nova
+depends=abk_control
+abkControlAdapter=identity

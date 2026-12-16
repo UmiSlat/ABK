@@ -17,6 +17,7 @@ on:
           - Official
           - BakaSU
           - SukiSU
+          - SukiSU-Nova
         default: None
       enable_susfs:
         description: "SUSFS（兼容参数，当前矩阵固定关闭）"

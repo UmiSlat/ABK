@@ -26,6 +26,7 @@ on:
           - Official
           - BakaSU
           - SukiSU
+          - SukiSU-Nova
         default: None
       release_title:
         description: "Release 标题（留空自动生成）"

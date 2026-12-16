@@ -184,6 +184,12 @@ jobs:
       CCACHE_COMPILERCHECK: "%compiler% -dumpmachine; %compiler% -dumpversion"
       CCACHE_NOHASHDIR: "true"
       CCACHE_HARDLINK: "true"
+      SUKISU_NOVA_REPO: SukiSU-Nova/SukiSU-Nova
+      SUKISU_NOVA_TAG: v3.0.0
+      SUKISU_NOVA_COMMIT: c60f21b9e00e35e898f8d21e0612465b76b9beec
+      SUKISU_NOVA_VERSION_CODE: "35000"
+      SUKISU_NOVA_MANAGER_APK: SukiSU_Nova_v3.0.0_35000-arm64-v8a-release.apk
+      SUKISU_NOVA_MANAGER_SHA256: 1202adb835a64d8b3df703da7884a2966f8728c131cffb29fb5f48d31d81ac85
 
     steps:
       - name: 构建信息摘要
@@ -215,6 +221,11 @@ jobs:
           if [ "${{ inputs.android_version }}" = "android17" ] && [ "${{ inputs.kernel_version }}" = "6.18" ] \
             && [ "${{ inputs.use_bbg }}" = "true" ]; then
             echo "::error::android17/6.18 暂不支持 BBG：上游 Baseband-guard 仍使用 6.18 已删除的 blkdev_get_no_open/blkdev_put_no_open，请关闭 BBG 后重试。"
+            exit 1
+          fi
+
+          if [ "${{ inputs.ksu_variant }}" = "SukiSU-Nova" ] && [ "${{ inputs.enable_susfs }}" = "true" ]; then
+            echo "::error::SukiSU-Nova 当前钉住 v3.0.0（非 builtin SUSFS 源码），暂不支持开启 SUSFS，请关闭 SUSFS 后重试。"
             exit 1
           fi
 
@@ -5026,6 +5037,23 @@ jobs:
             LICENSE
             THIRD_PARTY_NOTICES.md
           compression-level: 9
+
+      - name: 下载配套的 SukiSU Nova 管理器
+        if: inputs.ksu_variant == 'SukiSU-Nova'
+        run: |
+          set -euo pipefail
+          mkdir -p nova-manager
+          curl -fLSs --retry 3 "https://github.com/$SUKISU_NOVA_REPO/releases/download/$SUKISU_NOVA_TAG/$SUKISU_NOVA_MANAGER_APK" \
+            -o "nova-manager/$SUKISU_NOVA_MANAGER_APK"
+          printf '%s  %s\n' "$SUKISU_NOVA_MANAGER_SHA256" "nova-manager/$SUKISU_NOVA_MANAGER_APK" | sha256sum -c -
+
+      - name: 上传配套的 SukiSU Nova 管理器
+        if: inputs.ksu_variant == 'SukiSU-Nova'
+        uses: actions/upload-artifact@v6
+        with:
+          name: SukiSU-Nova-manager-arm64
+          path: nova-manager/*.apk
+          if-no-files-found: error
 
       - name: 上传补丁冲突文件
         if: always() && env.REJ_COUNT > 0

@@ -59,6 +59,7 @@ on:
           - Official
           - BakaSU
           - SukiSU
+          - SukiSU-Nova
         default: None
       kernelsu_branch:
         description: "兼容字段，Root 实现使用仓库内指定版本"
