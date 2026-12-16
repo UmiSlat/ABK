@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # This script runs in its own process. Git authentication exists only in its
-# environment, never in the runner's global config or the checkout.
+# environment, never in the runner's global config or a cached checkout.
 if [ "${SOURCE_PRIVATE:-false}" = "true" ]; then
   if [ -z "${ABK_CUSTOM_SOURCE_GITHUB_TOKEN:-}" ]; then
     echo "::error::缺少 ABK_CUSTOM_SOURCE_GITHUB_TOKEN，无法访问私有源码仓。"
@@ -20,7 +20,12 @@ if [ "${SOURCE_PRIVATE:-false}" = "true" ]; then
 fi
 
 rm -rf common
-git init common
-git -C common remote add origin "$SOURCE_REPO"
-git -C common fetch --depth=1 origin "$SOURCE_COMMIT"
-git -C common checkout --detach "$SOURCE_COMMIT"
+if [ "${ABK_LOCAL_CACHE_ENABLED:-false}" = "true" ]; then
+  python3 "$GITHUB_WORKSPACE/.github/scripts/cached-downloads.py" clone \
+    "$SOURCE_REPO" common --ref "$SOURCE_COMMIT" --depth 1
+else
+  git init common
+  git -C common remote add origin "$SOURCE_REPO"
+  git -C common fetch --depth=1 origin "$SOURCE_COMMIT"
+  git -C common checkout --detach "$SOURCE_COMMIT"
+fi

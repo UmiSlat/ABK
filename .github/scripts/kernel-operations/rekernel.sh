@@ -3,7 +3,7 @@ set -euo pipefail
 echo "Integrating Re-Kernel..."
 TMP_REKERNEL="$RUNNER_TEMP/rekernel"
 rm -rf "$TMP_REKERNEL"
-git clone --depth 1 https://github.com/Sakion-Team/Re-Kernel.git "$TMP_REKERNEL"
+python3 "$GITHUB_WORKSPACE/.github/scripts/cached-downloads.py" clone https://github.com/Sakion-Team/Re-Kernel.git "$TMP_REKERNEL" --depth 1
 
 REKERNEL_SRC="$TMP_REKERNEL/LKM-Source"
 if [ ! -d "$REKERNEL_SRC" ]; then
