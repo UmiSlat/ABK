@@ -229,6 +229,11 @@ jobs:
             exit 1
           fi
 
+          if [ "${{ inputs.ksu_variant }}" = "SukiSU-Nova" ] && [ "${{ inputs.use_kpm }}" = "true" ]; then
+            echo "::error::SukiSU-Nova 实验分支暂不支持 KPM，请关闭 KPM 后重试。"
+            exit 1
+          fi
+
           if [ "$effective_zram_legacy_lz4k" = "false" ]; then
             if [ "$effective_zram_full_algo" = "true" ]; then
               echo "::warning::${{ inputs.android_version }}/${{ inputs.kernel_version }} 会跳过 legacy LZ4K/LZ4KD/LZ4K_OPLUS 补丁栈，仅保留内核原生支持的 ZRAM 算法。"
