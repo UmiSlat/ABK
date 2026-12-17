@@ -17,6 +17,7 @@ on:
           - Official
           - BakaSU
           - SukiSU
+          - SukiSU-Builtin
         default: None
       kernelsu_branch:
         description: "兼容旧 Root 方案的分支选项；NyaSU 固定使用 main 并忽略此项"
@@ -250,21 +251,21 @@ jobs:
       use_ddk: ${{ inputs.use_ddk }}
       use_ntsync: ${{ inputs.use_ntsync || false }}
       use_networking: ${{ inputs.use_networking || false }}
-      use_kpm: false
+      use_kpm: ${{ inputs.kernelsu_variant == 'SukiSU-Builtin' && inputs.use_kpm }}
       use_rekernel: ${{ inputs.use_rekernel || false }}
       supp_op: ${{ inputs.supp_op || false }}
-      enable_susfs: false
+      enable_susfs: ${{ inputs.kernelsu_variant == 'SukiSU-Builtin' && !inputs.cancel_susfs }}
       virtualization_support: ${{ inputs.virtualization_support || 'off' }}
       zram_full_algo: ${{ inputs.zram_full_algo || false }}
       zram_extra_algos: ${{ inputs.zram_extra_algos || '' }}
-      kpm_password: ""
+      kpm_password: ${{ inputs.kernelsu_variant == 'SukiSU-Builtin' && inputs.kpm_password || '' }}
       nyasu_modules: ${{ inputs.nyasu_modules || '' }}
       custom_kernel_options: ${{ inputs.custom_kernel_options || '' }}
       upload_aux_artifacts: false
 
   # 仅在直接触发时运行，从 main.yml 调用时跳过
   get-ksu-manager:
-    if: ${{ !inputs.called_from_main && inputs.kernelsu_variant != 'None' && inputs.kernelsu_variant != 'NyaSU' }}
+    if: ${{ !inputs.called_from_main && inputs.kernelsu_variant != 'None' && inputs.kernelsu_variant != 'NyaSU' && inputs.kernelsu_variant != 'SukiSU-Builtin' }}
     uses: ./.github/workflows/get-manager.yml
     secrets: inherit
     with:

@@ -273,7 +273,7 @@ jobs:
           echo "DDK LSM       : ${{ inputs.use_ddk }}"
           echo "NTsync 补丁   : ${{ inputs.use_ntsync }}"
           echo "Networing 增强: ${{ inputs.use_networking }}"
-          echo "KPM 功能      : ${{ inputs.use_kpm && (inputs.ksu_variant == 'SukiSU' || inputs.ksu_variant == 'BakaSU') }}"
+          echo "KPM 功能      : ${{ inputs.use_kpm && (inputs.ksu_variant == 'SukiSU' || inputs.ksu_variant == 'BakaSU' || inputs.ksu_variant == 'SukiSU-Builtin') }}"
           echo "KPM 密码      : ${{ inputs.kpm_password && '已自定义' || '默认' }}"
           echo "Re-Kernel     : ${{ inputs.use_rekernel }}"
           echo "虚拟化支持   : ${{ inputs.virtualization_support }}"
@@ -1019,7 +1019,7 @@ jobs:
           USE_DDK: ${{ inputs.use_ddk }}
           USE_NTSYNC: ${{ inputs.use_ntsync }}
           USE_NETWORKING: ${{ inputs.use_networking }}
-          USE_KPM: ${{ inputs.use_kpm && (inputs.ksu_variant == 'SukiSU' || inputs.ksu_variant == 'BakaSU') }}
+          USE_KPM: ${{ inputs.use_kpm && (inputs.ksu_variant == 'SukiSU' || inputs.ksu_variant == 'BakaSU' || inputs.ksu_variant == 'SukiSU-Builtin') }}
           USE_REKERNEL: ${{ inputs.use_rekernel }}
           ENABLE_SUSFS: ${{ inputs.enable_susfs && inputs.ksu_variant != 'None' && inputs.ksu_variant != 'NyaSU' }}
           VIRTUALIZATION_SUPPORT: ${{ inputs.virtualization_support }}
@@ -1091,8 +1091,11 @@ jobs:
           ABK_TARGET: ${{ inputs.source_mode == 'custom_git' && 'custom_source' || 'gki' }}
           ABK_FEATURE_SUPP_OP: ${{ inputs.supp_op }}
           ABK_FEATURE_ZRAM_FULL_ALGO: ${{ inputs.zram_full_algo }}
-          ABK_FEATURE_USE_KPM: "false"
-          ABK_FEATURE_ENABLE_SUSFS: "false"
+          ABK_FEATURE_USE_KPM: ${{ inputs.ksu_variant == 'SukiSU-Builtin' && inputs.use_kpm || false }}
+          ABK_FEATURE_ENABLE_SUSFS: ${{ inputs.ksu_variant == 'SukiSU-Builtin' && inputs.enable_susfs || false }}
+          ABK_SUKISU_BUILTIN_ARCHIVE: ${{ vars.SUKISU_BUILTIN_ARCHIVE || '' }}
+          ABK_SUKISU_BUILTIN_ARCHIVE_URL: ${{ vars.SUKISU_BUILTIN_ARCHIVE_URL || '' }}
+          ABK_SUKISU_BUILTIN_TOKEN: ${{ secrets.SUKISU_BUILTIN_TOKEN || '' }}
           ROOT_SOLUTION: ${{ inputs.ksu_variant }}
         shell: bash
         run: |
@@ -1674,8 +1677,8 @@ jobs:
 
               cd ..
               ;;
-            "BakaSU")
-              echo "BakaSU 使用内置 SUSFS 支持"
+            "BakaSU"|"SukiSU-Builtin")
+              echo "$ABK_KSU_VARIANT 使用内置 SUSFS 支持"
               ;;
             "SukiSU")
               echo "SukiSU 使用单独步骤注入 SUSFS Kconfig 符号"
@@ -2496,7 +2499,7 @@ jobs:
           PY
 
       - name: 注入 SukiSU/BakaSU KPM Kconfig
-        if: inputs.use_kpm && (inputs.ksu_variant == 'SukiSU' || inputs.ksu_variant == 'BakaSU')
+        if: inputs.use_kpm && (inputs.ksu_variant == 'SukiSU' || inputs.ksu_variant == 'BakaSU' || inputs.ksu_variant == 'SukiSU-Builtin')
         env:
           BASH_ENV: ${{ inputs.source_mode == 'custom_git' && format('{0}/.github/scripts/custom-source-feature-env.sh', github.workspace) || '' }}
           ABK_FEATURE_ID: kpm
@@ -2737,7 +2740,7 @@ jobs:
           fi
 
           kpm_config_supported="false"
-          if [ "${{ inputs.ksu_variant }}" == "SukiSU" ] || [ "${{ inputs.ksu_variant }}" == "BakaSU" ]; then
+          if [ "${{ inputs.ksu_variant }}" == "SukiSU" ] || [ "${{ inputs.ksu_variant }}" == "BakaSU" ] || [ "${{ inputs.ksu_variant }}" == "SukiSU-Builtin" ]; then
             if [ "$kpm_kconfig_ready" = "true" ] && [ -f "$kpm_kconfig_path" ]; then
               kpm_config_supported="true"
             else
@@ -2750,7 +2753,7 @@ jobs:
             fi
           fi
 
-          if [ "${{ inputs.use_kpm }}" == "true" ] && ! feature_disabled kpm && { [ "${{ inputs.ksu_variant }}" == "SukiSU" ] || [ "${{ inputs.ksu_variant }}" == "BakaSU" ]; }; then
+          if [ "${{ inputs.use_kpm }}" == "true" ] && ! feature_disabled kpm && { [ "${{ inputs.ksu_variant }}" == "SukiSU" ] || [ "${{ inputs.ksu_variant }}" == "BakaSU" ] || [ "${{ inputs.ksu_variant }}" == "SukiSU-Builtin" ]; }; then
             if [ "$kpm_config_supported" = "true" ]; then
               echo "CONFIG_KPM=y" >> "$DEFCONFIG"
               case "$kpm_kconfig_status" in
@@ -2768,14 +2771,14 @@ jobs:
               echo "::error::请求启用 KPM，但当前 ${{ inputs.ksu_variant }} 源码树仍未提供 config KPM。"
               exit 1
             fi
-          elif [ "${{ inputs.ksu_variant }}" == "SukiSU" ] || [ "${{ inputs.ksu_variant }}" == "BakaSU" ]; then
+          elif [ "${{ inputs.ksu_variant }}" == "SukiSU" ] || [ "${{ inputs.ksu_variant }}" == "BakaSU" ] || [ "${{ inputs.ksu_variant }}" == "SukiSU-Builtin" ]; then
             if [ "$kpm_config_supported" = "true" ]; then
               echo "# CONFIG_KPM is not set" >> "$DEFCONFIG"
               echo "检测到 KPM Kconfig，已显式关闭 CONFIG_KPM。"
             fi
           fi
 
-          if [ "${{ inputs.enable_susfs }}" != "true" ] && { [ "${{ inputs.ksu_variant }}" == "SukiSU" ] || [ "${{ inputs.ksu_variant }}" == "BakaSU" ]; }; then
+          if [ "${{ inputs.enable_susfs }}" != "true" ] && { [ "${{ inputs.ksu_variant }}" == "SukiSU" ] || [ "${{ inputs.ksu_variant }}" == "BakaSU" ] || [ "${{ inputs.ksu_variant }}" == "SukiSU-Builtin" ]; }; then
             cat >> "$DEFCONFIG" << 'EOF'
           # CONFIG_KSU_SUSFS is not set
           # CONFIG_KSU_SUSFS_SUS_PATH is not set
@@ -2804,7 +2807,7 @@ jobs:
           sed -i 's/check_defconfig//' ./common/build.config.gki
 
       - name: 配置 KPM 超级密码
-        if: inputs.use_kpm && inputs.kpm_password != '' && (inputs.ksu_variant == 'SukiSU' || inputs.ksu_variant == 'BakaSU')
+        if: inputs.use_kpm && inputs.kpm_password != '' && (inputs.ksu_variant == 'SukiSU' || inputs.ksu_variant == 'BakaSU' || inputs.ksu_variant == 'SukiSU-Builtin')
         run: |
           echo "KPM 超级密码将在 Image KPM patch 阶段写入。"
           echo "CONFIG_KPM_SUPER_KEY 不是当前 KSU Kconfig 符号，不能写入 defconfig fragment。"
@@ -2847,6 +2850,9 @@ jobs:
           CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
           CONFIG_KSU_SUSFS_SUS_MAP=y
           EOF
+          if [ "${{ inputs.ksu_variant }}" == "SukiSU-Builtin" ]; then
+            echo "CONFIG_KSU_SUSFS_INLINE_HOOK=y" >> "$DEFCONFIG"
+          fi
 
       - name: 配置内核名称
         working-directory: ${{ env.KERNEL_ROOT }}
@@ -4851,7 +4857,7 @@ jobs:
           key: ${{ steps.compiler.outputs.key }}
 
       - name: 应用 KPM 补丁 (SukiSU/BakaSU)
-        if: inputs.use_kpm && (inputs.ksu_variant == 'SukiSU' || inputs.ksu_variant == 'BakaSU')
+        if: inputs.use_kpm && (inputs.ksu_variant == 'SukiSU' || inputs.ksu_variant == 'BakaSU' || inputs.ksu_variant == 'SukiSU-Builtin')
         env:
           BASH_ENV: ${{ inputs.source_mode == 'custom_git' && format('{0}/.github/scripts/custom-source-feature-env.sh', github.workspace) || '' }}
           ABK_FEATURE_ID: kpm

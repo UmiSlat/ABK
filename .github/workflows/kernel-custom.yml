@@ -59,6 +59,7 @@ on:
           - Official
           - BakaSU
           - SukiSU
+          - SukiSU-Builtin
         default: None
       kernelsu_branch:
         description: "兼容字段，Root 实现使用仓库内指定版本"
@@ -195,13 +196,13 @@ jobs:
       use_ddk: ${{ inputs.use_ddk }}
       use_ntsync: ${{ inputs.use_ntsync || false }}
       use_networking: ${{ inputs.use_networking || false }}
-      use_kpm: false
+      use_kpm: ${{ inputs.kernelsu_variant == 'SukiSU-Builtin' && inputs.use_kpm }}
       use_rekernel: ${{ inputs.use_rekernel || false }}
       supp_op: ${{ inputs.supp_op && !(inputs.android_version == 'android17' && inputs.kernel_version == '6.18') }}
-      enable_susfs: false
+      enable_susfs: ${{ inputs.kernelsu_variant == 'SukiSU-Builtin' && !inputs.cancel_susfs }}
       virtualization_support: ${{ inputs.virtualization_support || 'off' }}
       zram_full_algo: ${{ inputs.zram_full_algo || false }}
       zram_extra_algos: ${{ inputs.zram_extra_algos || '' }}
-      kpm_password: ""
+      kpm_password: ${{ inputs.kernelsu_variant == 'SukiSU-Builtin' && inputs.kpm_password || '' }}
       nyasu_modules: ${{ inputs.nyasu_modules || '' }}
       custom_kernel_options: ${{ inputs.custom_kernel_options || '' }}

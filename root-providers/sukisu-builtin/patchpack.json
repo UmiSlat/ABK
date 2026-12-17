@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "steps": [
+    {
+      "op": "replace",
+      "path": "KernelSU/kernel/kbuild-config/version.mk",
+      "old": "KSU_RELEASE_VER  := $(shell $(CURL_BIN) -s \"$(RELEASE_API_BASE)/releases/latest\" 2>/dev/null | grep -o '\"tag_name\":\"[^\"]*\"' | head -1 | cut -d'\"' -f4 | sed 's/^v//')\nRELEASE_COMMITS  := $(shell $(CURL_BIN) -s -D - -o /dev/null \"$(RELEASE_API_BASE)/commits?sha=$(REPO_BRANCH)&limit=1\" 2>/dev/null | tr -d '\\r' | sed -n 's/^[Xx]-[Tt]otal-[Cc]ount:[[:space:]]*\\([0-9]*\\).*/\\1/p')\nLOCAL_COUNT     := $(if $(RELEASE_COMMITS),$(RELEASE_COMMITS),$(git_commit_count))\nKSU_VERSION     := $(if $(LOCAL_COUNT),$(shell expr $(VERSION_BASE) + $(LOCAL_COUNT) + $(VERSION_OFFSET)),$(VERSION_BASE))\nVERSION_TAG     := $(or $(KSU_RELEASE_VER),$(git_latest_tag),3.0.0)",
+      "new": "KSU_RELEASE_VER  :=\nRELEASE_COMMITS  :=\nLOCAL_COUNT     :=\nKSU_VERSION     := 35000\nVERSION_TAG     := 3.0.0"
+    }
+  ]
+}

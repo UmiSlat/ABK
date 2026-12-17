@@ -1,0 +1,13 @@
+id=abk_root_sukisu_builtin
+name=SukiSU-Builtin
+version=v3.0.0-builtin
+versionCode=1
+priority=100
+rootArchiveSha256=f196f6a5b6a5f6b74ae01b39977a46e44ec30512a0ad4bdf867cb2def32857b1
+rootArchiveStripPrefix=sukisu
+rootArchiveEnv=ABK_SUKISU_BUILTIN_ARCHIVE
+rootArchiveUrlEnv=ABK_SUKISU_BUILTIN_ARCHIVE_URL
+rootArchiveTokenEnv=ABK_SUKISU_BUILTIN_TOKEN
+abkSchema=1
+abkType=root
+abkVariant=SukiSU-Builtin

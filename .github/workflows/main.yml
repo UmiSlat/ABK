@@ -42,6 +42,7 @@ on:
           - Official
           - BakaSU
           - SukiSU
+          - SukiSU-Builtin
         default: None
       kernelsu_branch:
         description: "兼容旧 Root 方案的分支选项；NyaSU 固定使用 main 并忽略此项"
@@ -166,7 +167,7 @@ jobs:
   # ==================== 获取管理器 ====================
   # 下载最新的 KernelSU 管理器 APK 和 SUSFS 模块
   get-manager:
-    if: ${{ inputs.kernelsu_variant != 'None' && inputs.kernelsu_variant != 'NyaSU' }}
+    if: ${{ inputs.kernelsu_variant != 'None' && inputs.kernelsu_variant != 'NyaSU' && inputs.kernelsu_variant != 'SukiSU-Builtin' }}
     uses: ./.github/workflows/get-manager.yml
     secrets: inherit
     with:
@@ -401,6 +402,7 @@ jobs:
           case "${{ inputs.kernelsu_variant }}" in
             "Official")  KSU_NAME="KernelSU" ;;
             "SukiSU")    KSU_NAME="SukiSU" ;;
+            "SukiSU-Builtin") KSU_NAME="SukiSU-Builtin" ;;
             "BakaSU")    KSU_NAME="BakaSU" ;;
             "NyaSU")     KSU_NAME="NyaSU" ;;
             "None")      KSU_NAME="Rootless" ;;
@@ -438,7 +440,7 @@ jobs:
           fi
 
           # Hook 类型
-          if [ "${{ inputs.kernelsu_variant }}" = "SukiSU" ] || [ "${{ inputs.kernelsu_variant }}" = "BakaSU" ]; then
+          if [ "${{ inputs.kernelsu_variant }}" = "SukiSU" ] || [ "${{ inputs.kernelsu_variant }}" = "BakaSU" ] || [ "${{ inputs.kernelsu_variant }}" = "SukiSU-Builtin" ]; then
             echo "HOOK_TYPE=SUSFS Inline Hooks" >> $GITHUB_ENV
           elif [ "${{ inputs.kernelsu_variant }}" = "NyaSU" ]; then
             echo "HOOK_TYPE=NyaSU SDK" >> $GITHUB_ENV
@@ -501,7 +503,7 @@ jobs:
       # ==================== 确定 KSU 分支 ====================
       # 根据用户选择确定实际的 Git 分支
       - name: 确定 KSU 分支
-        if: ${{ inputs.kernelsu_variant != 'None' && inputs.kernelsu_variant != 'NyaSU' && (inputs.kernelsu_branch == 'Dev(开发)' || inputs.kernelsu_variant == 'SukiSU' || inputs.kernelsu_variant == 'BakaSU') }}
+        if: ${{ inputs.kernelsu_variant != 'None' && inputs.kernelsu_variant != 'NyaSU' && inputs.kernelsu_variant != 'SukiSU-Builtin' && (inputs.kernelsu_branch == 'Dev(开发)' || inputs.kernelsu_variant == 'SukiSU' || inputs.kernelsu_variant == 'BakaSU') }}
         run: |
           case "${{ inputs.kernelsu_variant }}" in
             "Official") BRANCH="main" ;;
@@ -513,7 +515,7 @@ jobs:
       # ==================== 获取 KernelSU 提交信息 ====================
       # 获取当前使用的 KernelSU 版本的 Git 提交信息
       - name: 获取 KernelSU 提交信息
-        if: inputs.kernelsu_variant != 'None' && inputs.kernelsu_variant != 'NyaSU'
+        if: inputs.kernelsu_variant != 'None' && inputs.kernelsu_variant != 'NyaSU' && inputs.kernelsu_variant != 'SukiSU-Builtin'
         run: |
           case "${{ inputs.kernelsu_variant }}" in
             "Official") REPO_URL="https://github.com/tiann/KernelSU.git"; REPO_URL2="tiann/KernelSU" ;;

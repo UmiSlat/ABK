@@ -4,14 +4,18 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import shutil
+import stat
 from functools import partial
 import subprocess
 import sys
 import tempfile
+import urllib.request
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -674,20 +678,148 @@ def host_operations(android, kernel, sublevel, operations, workspace):
     return {name: partial(execute, name) for name in allowed}
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _extract_provider_archive(archive: Path, destination: Path, strip_prefix: str) -> None:
+    prefix = strip_prefix.strip("/")
+    if prefix:
+        prefix = prefix + "/"
+    destination.mkdir(parents=True, exist_ok=False)
+    dest_resolved = destination.resolve()
+    extracted = 0
+    pending_symlinks: list[tuple[Path, str, str]] = []
+    with zipfile.ZipFile(archive) as zf:
+        for info in zf.infolist():
+            mode = (info.external_attr >> 16) & 0o170000
+            raw_name = info.filename.replace("\\", "/")
+            if raw_name.startswith("/") or ".." in Path(raw_name).parts:
+                raise BuildPreparationError(f"Root 归档路径非法: {info.filename}")
+            if prefix:
+                if raw_name == prefix or raw_name == prefix.rstrip("/"):
+                    continue
+                if not raw_name.startswith(prefix):
+                    continue
+                rel_name = raw_name[len(prefix):]
+            else:
+                rel_name = raw_name
+            if not rel_name or rel_name.endswith("/"):
+                continue
+            target = (destination / rel_name).resolve()
+            try:
+                target.relative_to(dest_resolved)
+            except ValueError as exc:
+                raise BuildPreparationError(f"Root 归档路径越界: {info.filename}") from exc
+            if stat.S_ISLNK(mode):
+                link_target = zf.read(info).decode("utf-8", "strict")
+                if not link_target or link_target.startswith("/") or "\\" in link_target:
+                    raise BuildPreparationError(f"Root 归档符号链接目标非法: {info.filename} -> {link_target}")
+                resolved_link = (target.parent / link_target).resolve()
+                try:
+                    resolved_link.relative_to(dest_resolved)
+                except ValueError as exc:
+                    raise BuildPreparationError(
+                        f"Root 归档符号链接越界: {info.filename} -> {link_target}"
+                    ) from exc
+                pending_symlinks.append((target, link_target, info.filename))
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info, "r") as src, target.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+            perm = (info.external_attr >> 16) & 0o777
+            if perm:
+                target.chmod(perm)
+            extracted += 1
+    for target, link_target, raw_name in pending_symlinks:
+        resolved_link = (target.parent / link_target).resolve()
+        try:
+            resolved_link.relative_to(dest_resolved)
+        except ValueError as exc:
+            raise BuildPreparationError(f"Root 归档符号链接越界: {raw_name} -> {link_target}") from exc
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(link_target, target)
+        extracted += 1
+    if extracted == 0:
+        raise BuildPreparationError(f"Root 归档未解出任何文件 (prefix={strip_prefix!r})")
+
+
+def _checkout_archive_provider(variant: str, props: dict[str, str], destination: Path) -> str:
+    expected_sha = props["rootArchiveSha256"].strip().lower()
+    if not re.fullmatch("[a-f0-9]{64}", expected_sha):
+        raise BuildPreparationError(f"{variant} 归档 SHA-256 无效")
+    strip_prefix = props.get("rootArchiveStripPrefix", "")
+    local_env = props.get("rootArchiveEnv", "")
+    url_env = props.get("rootArchiveUrlEnv", "")
+    token_env = props.get("rootArchiveTokenEnv", "")
+
+    local_path_raw = os.environ.get(local_env, "").strip() if local_env else ""
+    url = (os.environ.get(url_env, "").strip() if url_env else "") or props.get("rootArchiveUrl", "").strip()
+
+    with tempfile.TemporaryDirectory(prefix="abk-provider-archive-") as tmp_dir:
+        if local_path_raw:
+            archive_path = Path(local_path_raw).expanduser().resolve()
+            if not archive_path.is_file():
+                raise BuildPreparationError(f"{variant} 本地归档不存在: {archive_path}")
+            source_label = f"archive://local/{expected_sha[:12]}"
+        elif url:
+            if not url.startswith("https://"):
+                raise BuildPreparationError(f"{variant} 归档地址必须使用 HTTPS")
+            archive_path = Path(tmp_dir) / "provider.zip"
+            headers = {"User-Agent": "ABK-Builder/2.0"}
+            token = os.environ.get(token_env, "").strip() if token_env else ""
+            if token:
+                headers["Authorization"] = f"Bearer {token}"
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=120) as resp, archive_path.open("wb") as out:
+                shutil.copyfileobj(resp, out)
+            source_label = url
+        else:
+            hints = [name for name in (local_env, url_env) if name]
+            hint_text = " 或 ".join(hints) if hints else "rootArchiveUrl"
+            raise BuildPreparationError(
+                f"{variant} 缺少归档源码输入：请配置 {hint_text}（例如仓库变量 SUKISU_BUILTIN_ARCHIVE 或 SUKISU_BUILTIN_ARCHIVE_URL）"
+            )
+
+        actual_sha = _sha256_file(archive_path)
+        if actual_sha != expected_sha:
+            raise BuildPreparationError(
+                f"{variant} 归档 SHA-256 校验失败: expected={expected_sha}, actual={actual_sha}"
+            )
+        _extract_provider_archive(archive_path, destination, strip_prefix)
+
+    run(["git", "init", "-q", "-b", "main", str(destination)])
+    configure_git_identity(destination)
+    git(destination, "add", "-A")
+    git(destination, "commit", "-q", "-m", f"Import {variant} archive {expected_sha[:12]}")
+    print(f"Root: {variant} archive sha256={expected_sha[:12]}")
+    return source_label
+
+
 def checkout_provider(variant: str, destination: Path) -> tuple[Path, str]:
     # Only the checked-in catalog may choose an upstream or a manager patch.
     pack = Path(__file__).resolve().parents[2] / "root-providers" / PROVIDERS[variant]
     props = read_manifest(pack).props
-    url, commit = props["rootRepository"], props["rootCommit"]
-    if not url.startswith("https://") or not re.fullmatch("[a-f0-9]{40}", commit):
-        raise BuildPreparationError(f"{variant} 源码地址或提交无效")
     if destination.exists() or destination.is_symlink():
         raise BuildPreparationError(f"Root 源码目录已存在: {destination}")
-    run(["git", "clone", "--no-checkout", "--single-branch", "--branch", "main", url, str(destination)])
-    git(destination, "checkout", "-B", "main", commit)
+    if "rootArchiveSha256" in props:
+        source_label = _checkout_archive_provider(variant, props, destination)
+        return pack, source_label
+    url, commit = props["rootRepository"], props["rootCommit"]
+    branch = props.get("rootBranch", "main")
+    if not url.startswith("https://") or not re.fullmatch("[a-f0-9]{40}", commit):
+        raise BuildPreparationError(f"{variant} 源码地址或提交无效")
+    if not re.fullmatch(r"[A-Za-z0-9._/-]+", branch):
+        raise BuildPreparationError(f"{variant} 源码分支无效: {branch}")
+    run(["git", "clone", "--no-checkout", "--single-branch", "--branch", branch, url, str(destination)])
+    git(destination, "checkout", "-B", branch, commit)
     if git(destination, "rev-parse", "HEAD").strip() != commit:
         raise BuildPreparationError(f"{variant} 源码版本不匹配")
-    print(f"Root: {variant} {url}@{commit}")
+    print(f"Root: {variant} {url}@{commit} ({branch})")
     return pack, url
 
 
