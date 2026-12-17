@@ -1,0 +1,38 @@
+diff --git a/fs/f2fs/vip.c b/fs/f2fs/vip.c
+index 311757a7d..2e3dd01f5 100644
+--- a/fs/f2fs/vip.c
++++ b/fs/f2fs/vip.c
+@@ -171,8 +171,14 @@ void f2fs_vip_restore(struct inode *inode)
+ 	struct f2fs_vip_manager *vip = vip_manager(F2FS_I_SB(inode));
+ 	bool found;
+ 
+-	if (!S_ISREG(inode->i_mode) || !vip_ready(vip) || !READ_ONCE(vip->enabled))
++	if (!S_ISREG(inode->i_mode) || !vip_ready(vip))
+ 		return;
++	/*
++	 * Restore the flag from the registry even while the feature is
++	 * disabled.  The switch only gates whether RT priority is applied;
++	 * an inode reloaded during the disabled window must still carry the
++	 * registration when the feature is enabled again.
++	 */
+ 	spin_lock(&vip->lock);
+ 	vip_search(vip, inode->i_ino, &found);
+ 	if (found)
+@@ -198,10 +204,14 @@ bool f2fs_is_vip_file(struct inode *inode)
+ 	struct f2fs_vip_manager *vip = vip_manager(F2FS_I_SB(inode));
+ 	bool found;
+ 
+-	if (!vip_ready(vip) || !READ_ONCE(vip->enabled) ||
+-	    !is_inode_flag_set(inode, FI_VIP_FILE))
++	if (!vip_ready(vip) || !READ_ONCE(vip->enabled))
+ 		return false;
+-	/* A live inode can outlast FIFO removal; the table remains authoritative. */
++	/*
++	 * The registry is authoritative.  Do not require FI_VIP_FILE here:
++	 * an inode may have been reloaded while the feature was disabled, and
++	 * the flag can also lag a fresh registration.  The bsearch is already
++	 * on this path, so consulting the table is not extra work.
++	 */
+ 	spin_lock(&vip->lock);
+ 	vip_search(vip, inode->i_ino, &found);
+ 	spin_unlock(&vip->lock);

@@ -1,0 +1,160 @@
+diff --git a/include/linux/blkdev.h b/include/linux/blkdev.h
+--- a/include/linux/blkdev.h
++++ b/include/linux/blkdev.h
+@@ -591,6 +591,7 @@
+ #define QUEUE_FLAG_NOWAIT       29	/* device supports NOWAIT */
+ #define QUEUE_FLAG_SQ_SCHED     30	/* single queue style io dispatch */
+ #define QUEUE_FLAG_SKIP_TAGSET_QUIESCE	31 /* quiesce_tagset skip the queue*/
++#define QUEUE_FLAG_HYBRID	32 /* device reports f2fs hybrid capability */
+ 
+ #define QUEUE_FLAG_MQ_DEFAULT	((1UL << QUEUE_FLAG_IO_STAT) |		\
+ 				 (1UL << QUEUE_FLAG_SAME_COMP) |	\
+diff --git a/drivers/scsi/sd.c b/drivers/scsi/sd.c
+--- a/drivers/scsi/sd.c
++++ b/drivers/scsi/sd.c
+@@ -118,6 +118,59 @@
+ 	"write through", "none", "write back",
+ 	"write back, no read (daft)"
+ };
++
++/*
++ * Xiaomi hybrid UFS capability provider.  The stock kernel answered this
++ * private query from the vendor UFS object; the public ACK tree has no such
++ * object.  Keep the policy explicit and model-scoped instead of claiming
++ * every UFS device supports it.
++ */
++#define SD_HYBRID_QUERY_CAP	0xfffc0000U
++static char *sd_hybrid_models = "MT512GAYAX4U4001";
++module_param(sd_hybrid_models, charp, 0444);
++MODULE_PARM_DESC(sd_hybrid_models,
++		 "Comma-separated UFS model allowlist for f2fs hybrid (empty disables)");
++
++static bool sd_hybrid_model_match(const char *model)
++{
++	const char *p = sd_hybrid_models;
++	size_t model_len = strlen(model);
++
++	/* SCSI model strings may be space padded. */
++	while (model_len && (model[model_len - 1] == ' ' ||
++			     model[model_len - 1] == '\t'))
++		model_len--;
++
++	if (!p || !*p)
++		return false;
++
++	while (*p) {
++		const char *end = strchr(p, ',');
++		size_t len = end ? (size_t)(end - p) : strlen(p);
++
++		while (len && (*p == ' ' || *p == '\t')) {
++			p++;
++			len--;
++		}
++		while (len && (p[len - 1] == ' ' || p[len - 1] == '\t'))
++			len--;
++		if (len && len == model_len && !strncmp(model, p, len))
++			return true;
++		if (!end)
++			break;
++		p = end + 1;
++	}
++	return false;
++}
++
++static bool sd_hybrid_capable(struct scsi_device *sdp)
++{
++	if (sdp->type != TYPE_DISK || !sdp->host || !sdp->host->hostt ||
++	    !sdp->host->hostt->name ||
++	    strncmp(sdp->host->hostt->name, "ufshcd", 6))
++		return false;
++	return sd_hybrid_model_match(sdp->model);
++}
+ 
+ static void sd_set_flush_flag(struct scsi_disk *sdkp)
+ {
+@@ -1630,6 +1683,12 @@
+ 			(mode & BLK_OPEN_NDELAY));
+ 	if (error)
+ 		return error;
++
++	if (cmd == SD_HYBRID_QUERY_CAP) {
++		u32 cap = sd_hybrid_capable(sdp) ? 1 : 0;
++
++		return put_user(cap, (u32 __user *)arg);
++	}
+ 
+ 	if (is_sed_ioctl(cmd))
+ 		return sed_ioctl(sdkp->opal_dev, cmd, p);
+@@ -3856,6 +3915,14 @@
+ 
+ 	sd_revalidate_disk(gd);
+ 
++	/*
++	 * Publish the hybrid capability on the request queue.  f2fs and
++	 * dm-linear consume this flag; the private ioctl stays available for
++	 * userspace, but in-kernel callers must not use put_user() buffers.
++	 */
++	if (sd_hybrid_capable(sdp))
++		blk_queue_flag_set(QUEUE_FLAG_HYBRID, gd->queue);
++
+ 	if (sdp->removable) {
+ 		gd->flags |= GENHD_FL_REMOVABLE;
+ 		gd->events |= DISK_EVENT_MEDIA_CHANGE;
+diff --git a/drivers/md/dm-table.c b/drivers/md/dm-table.c
+--- a/drivers/md/dm-table.c
++++ b/drivers/md/dm-table.c
+@@ -2014,16 +2014,54 @@
+ 	return bdev_stable_writes(dev->bdev);
+ }
+ 
++/*
++ * f2fs' hybrid capability is published on the underlying request queue by
++ * sd.  /data is a dm-linear device, so mirror that queue flag onto the dm
++ * queue instead of calling the private ioctl with a kernel stack buffer
++ * (sd_ioctl() uses put_user() and would return -EFAULT).
++ *
++ * Only advertise the flag if every underlying device reports it.  A dm
++ * table that spans a hybrid and a non-hybrid device must stay without the
++ * capability, otherwise f2fs may put ext blocks on non-hybrid storage.
++ */
++struct hybrid_check {
++	bool seen;
++	bool all;
++};
++
++static int device_is_hybrid_capable(struct dm_target *ti, struct dm_dev *dev,
++				    sector_t start, sector_t len, void *data)
++{
++	struct hybrid_check *hc = data;
++	struct request_queue *src;
++
++	hc->seen = true;
++	if (!dev->bdev) {
++		hc->all = false;
++		return 0;
++	}
++	src = bdev_get_queue(dev->bdev);
++	if (!src || !test_bit(QUEUE_FLAG_HYBRID, &src->queue_flags))
++		hc->all = false;
++	return 0;
++}
++
+ int dm_table_set_restrictions(struct dm_table *t, struct request_queue *q,
+ 			      struct queue_limits *limits)
+ {
+ 	bool wc = false, fua = false;
++	struct hybrid_check hc = { .seen = false, .all = true };
+ 	int r;
+ 
+ 	/*
+ 	 * Copy table's limits to the DM device's request_queue
+ 	 */
+ 	q->limits = *limits;
++
++	blk_queue_flag_clear(QUEUE_FLAG_HYBRID, q);
++	dm_table_any_dev_attr(t, device_is_hybrid_capable, &hc);
++	if (hc.seen && hc.all)
++		blk_queue_flag_set(QUEUE_FLAG_HYBRID, q);
+ 
+ 	if (dm_table_supports_nowait(t))
+ 		blk_queue_flag_set(QUEUE_FLAG_NOWAIT, q);
