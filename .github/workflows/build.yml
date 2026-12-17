@@ -4964,20 +4964,40 @@ jobs:
       - name: 构建 Boot 镜像 (Android 13+)
         if: inputs.source_mode != 'custom_git' && (inputs.android_version == 'android13' || inputs.android_version == 'android14' || inputs.android_version == 'android15' || inputs.android_version == 'android16' || inputs.android_version == 'android17')
         working-directory: bootimgs
+        env:
+          BOOT_ANDROID_VERSION: ${{ inputs.android_version }}
+          BOOT_KERNEL_VERSION: ${{ inputs.kernel_version }}
+          BOOT_SUB_LEVEL: ${{ inputs.sub_level }}
+          BOOT_OS_PATCH_LEVEL: ${{ inputs.os_patch_level }}
         run: |
           gzip -n -k -f -9 ./Image > ./Image.gz
 
           $MKBOOTIMG --header_version 4 --kernel Image --output boot.img
           $AVBTOOL add_hash_footer --partition_name boot --partition_size $((64 * 1024 * 1024)) --image boot.img --algorithm SHA256_RSA2048 --key $BOOT_SIGN_KEY_PATH
-          cp ./boot.img ../${{ inputs.android_version }}-${{ inputs.kernel_version }}.${{ inputs.sub_level }}-${{ inputs.os_patch_level }}-boot.img
+          cp ./boot.img ../${BOOT_ANDROID_VERSION}-${BOOT_KERNEL_VERSION}.${BOOT_SUB_LEVEL}-${BOOT_OS_PATCH_LEVEL}-boot.img
+
+          case "$BOOT_ANDROID_VERSION" in
+            android15|android16|android17)
+              android_ver_num="${BOOT_ANDROID_VERSION#android}"
+              $MKBOOTIMG --header_version 4 --kernel Image --output boot-96m.img
+              $AVBTOOL add_hash_footer \
+                --partition_name boot \
+                --partition_size $((96 * 1024 * 1024)) \
+                --image boot-96m.img \
+                --algorithm SHA256_RSA2048 \
+                --key "$BOOT_SIGN_KEY_PATH" \
+                --prop "com.android.build.boot.os_version:${android_ver_num}"
+              cp ./boot-96m.img ../${BOOT_ANDROID_VERSION}-${BOOT_KERNEL_VERSION}.${BOOT_SUB_LEVEL}-${BOOT_OS_PATCH_LEVEL}-boot-96m.img
+              ;;
+          esac
 
           $MKBOOTIMG --header_version 4 --kernel Image.gz --output boot-gz.img
           $AVBTOOL add_hash_footer --partition_name boot --partition_size $((64 * 1024 * 1024)) --image boot-gz.img --algorithm SHA256_RSA2048 --key $BOOT_SIGN_KEY_PATH
-          cp ./boot-gz.img ../${{ inputs.android_version }}-${{ inputs.kernel_version }}.${{ inputs.sub_level }}-${{ inputs.os_patch_level }}-boot-gz.img
+          cp ./boot-gz.img ../${BOOT_ANDROID_VERSION}-${BOOT_KERNEL_VERSION}.${BOOT_SUB_LEVEL}-${BOOT_OS_PATCH_LEVEL}-boot-gz.img
 
           $MKBOOTIMG --header_version 4 --kernel Image.lz4 --output boot-lz4.img
           $AVBTOOL add_hash_footer --partition_name boot --partition_size $((64 * 1024 * 1024)) --image boot-lz4.img --algorithm SHA256_RSA2048 --key $BOOT_SIGN_KEY_PATH
-          cp ./boot-lz4.img ../${{ inputs.android_version }}-${{ inputs.kernel_version }}.${{ inputs.sub_level }}-${{ inputs.os_patch_level }}-boot-lz4.img
+          cp ./boot-lz4.img ../${BOOT_ANDROID_VERSION}-${BOOT_KERNEL_VERSION}.${BOOT_SUB_LEVEL}-${BOOT_OS_PATCH_LEVEL}-boot-lz4.img
 
       - name: 打包签名内核 Bundle
         env:
