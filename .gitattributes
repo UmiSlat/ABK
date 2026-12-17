@@ -1,1 +1,6 @@
 ddk/patches/xingguang-ddk/*.patch whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
+.github/patches/os4-storage-parity/*.patch text eol=lf whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
+.github/patches/os4-storage-parity/*.json text eol=lf
+.github/patches/os4-storage-parity/*.config text eol=lf
+.github/patches/os4-storage-parity/*.sh text eol=lf
+.github/scripts/apply-os4-storage-parity.sh text eol=lf
