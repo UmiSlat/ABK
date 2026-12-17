@@ -1,0 +1,14 @@
+diff --git a/fs/f2fs/hybrid.c b/fs/f2fs/hybrid.c
+--- a/fs/f2fs/hybrid.c
++++ b/fs/f2fs/hybrid.c
+@@ -45,5 +45,10 @@ bool f2fs_hw_support_hybrid(struct f2fs_sb_info *sbi)
+ {
+ 	struct block_device *bdev = sbi->sb->s_bdev;
++
++	/* TEST-ONLY: reach the geometry path without the OEM UFS/block query. */
++	if (hybrid_experimental)
++		return true;
++
+ 	struct request_queue *q;
+ 	u32 flag = 0;
+ 	int ret;

@@ -1,0 +1,59 @@
+diff --git a/fs/erofs/decompressor.c b/fs/erofs/decompressor.c
+index c6fa90549..d70a6acab 100644
+--- a/fs/erofs/decompressor.c
++++ b/fs/erofs/decompressor.c
+@@ -6,6 +6,8 @@
+ #include "compress.h"
+ #include <linux/module.h>
+ #include <linux/lz4.h>
++#include <linux/init.h>
++#include <linux/string.h>
+ #include <trace/hooks/lz4_decompress.h>
+ 
+ #ifndef LZ4_DISTANCE_MAX	/* history window size */
+@@ -13,8 +15,44 @@
+ #endif
+ 
+ #define LZ4_MAX_DISTANCE_PAGES	(DIV_ROUND_UP(LZ4_DISTANCE_MAX, PAGE_SIZE) + 1)
++/*
++ * In-place LZ4 decoding overlaps the output with compressed input that has not
++ * been consumed yet: the decoder writes ahead of the current output position,
++ * so the last output page must keep enough slack.  With too little slack the
++ * pending input is clobbered and the pcluster decodes to shifted bytes.
++ *
++ * On haotian (HyperOS 4 / Android 17) this is boot-critical: with the generic 32
++ * bytes of slack, /system/lib64/libminikin.so decodes incorrectly (.rodata at
++ * 0x75508 becomes 0x200D0000 instead of 0), LocaleListCache treats that value as
++ * an array index, getByIdInternal() computes base + id*56 without any bounds
++ * check and FontFamily dereferences an unmapped address -> system_server dies
++ * during font init on every boot.
++ *
++ * The vendor (Xiaomi) kernel ties this slack to the lz4asm.support parameter,
++ * which its bootloader always passes as 1, selecting 65 bytes instead of 32.
++ * Mirror that exactly here.
++ */
++static bool z_erofs_lz4_inplace_margin_65;
++
++static unsigned int z_erofs_get_lz4_decompress_inplace_margin(void)
++{
++	return z_erofs_lz4_inplace_margin_65 ? 65 : 32;
++}
++
++static int __init z_erofs_lz4_inplace_margin_setup(char *str)
++{
++	if (!str)
++		return 0;
++	z_erofs_lz4_inplace_margin_65 = !strcmp(str, "1");
++	pr_info("erofs: erofs lz4 decompress implace margin: %u\n",
++		z_erofs_get_lz4_decompress_inplace_margin());
++	return 0;
++}
++early_param("lz4asm.support", z_erofs_lz4_inplace_margin_setup);
++
+ #ifndef LZ4_DECOMPRESS_INPLACE_MARGIN
+-#define LZ4_DECOMPRESS_INPLACE_MARGIN(srcsize)  (((srcsize) >> 8) + 32)
++#define LZ4_DECOMPRESS_INPLACE_MARGIN(srcsize)	\
++	(((srcsize) >> 8) + z_erofs_get_lz4_decompress_inplace_margin())
+ #endif
+ 
+ struct z_erofs_lz4_decompress_ctx {

@@ -1,0 +1,31 @@
+{
+  "scope": "Stock haotian/piano OS4 BTF vs local ACK 339c build with 0001-0004 applied; pahole -F btf on the linked vmlinux.",
+  "stock_image_sha256": "7c9ecc459dde9a87c1fd9d8c0227cee1957ac8cde7f9d6cbe9aba4a3cbf6f91d",
+  "build_image_sha256": "b8c3217b83027305769b2e7a1f381f38ab96352bf117fbade9cde4c4d58b5803",
+  "config_prerequisites": {
+    "CONFIG_F2FS_FAULT_INJECTION": "must be off; fault_info shifts ext_start and every following mount_info/sb_info field",
+    "CONFIG_F2FS_CHECK_FS": "must be off to match the stock sizing",
+    "CONFIG_QUOTA": "on (s_qf_names/s_jquota_fmt present)",
+    "CONFIG_F2FS_IOSTAT": "on (iostat tail present in both)",
+    "CONFIG_F2FS_STAT_FS": "on",
+    "CONFIG_F2FS_FS_COMPRESSION": "on"
+  },
+  "structs": {
+    "f2fs_sb_info": {"stock_size": 4920, "build_size": 4920, "hi_offset": 4728},
+    "f2fs_mount_info": {"stock_size": 512, "build_size": 512, "ext_start": 372, "cold_perm_ext_cnt": 376, "cold_perm_exts": 377, "cold_perm_exts_size": 128},
+    "f2fs_inode_info": {"stock_size": 1480, "build_size": 1480, "cold_flag": 1464, "task_flag": 1468, "dst_flag": 1472},
+    "f2fs_io_info": {"stock_size": 128, "build_size": 128, "alloc_range": 120},
+    "discard_cmd_control": {"stock_size": 8424, "build_size": 8424, "undiscard_blks": 8364, "undiscard_small_blks": 8368, "undiscard_middle_blks": 8372, "undiscard_large_blks": 8376},
+    "f2fs_nm_info": {"stock_size": 424, "build_size": 424, "vip_offset": 376, "vip_size": 48},
+    "f2fs_vip_manager": {"stock_size": 48, "build_size": 48},
+    "victim_sel_policy": {"stock_size": 72, "build_size": 72, "alloc_range": 68},
+    "f2fs_gc_control": {"stock_size": 72, "build_size": 72, "dir": 64},
+    "f2fs_hybrid_info": {"stock_size": 192, "build_size": 192},
+    "f2fs_die_info": {"stock_size": 72, "build_size": 72}
+  },
+  "not_aligned": {
+    "f2fs_stat_info": "Stock uses 12 cursor/stat slots ([12] arrays); the build keeps the ACK [6] arrays because CURSEG_EXT_* and the hybrid allocator are not implemented.",
+    "curseg_info": "Size is already 160 in ACK (including fragment_remained_chunk); no change needed.",
+    "CURSEG_EXT_*": "Enum values and the second cursor set are part of the unimplemented hybrid allocator."
+  }
+}

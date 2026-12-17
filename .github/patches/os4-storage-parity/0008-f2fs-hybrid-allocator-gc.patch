@@ -1,0 +1,1717 @@
+diff --git a/fs/f2fs/f2fs.h b/fs/f2fs/f2fs.h
+--- a/fs/f2fs/f2fs.h
++++ b/fs/f2fs/f2fs.h
+@@ -1090,7 +1090,13 @@
+ #define NR_CURSEG_INMEM_TYPE	(2)
+ #define NR_CURSEG_RO_TYPE	(2)
+ #define NR_CURSEG_PERSIST_TYPE	(NR_CURSEG_DATA_TYPE + NR_CURSEG_NODE_TYPE)
+-#define NR_CURSEG_TYPE		(NR_CURSEG_INMEM_TYPE + NR_CURSEG_PERSIST_TYPE)
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++#define NR_CURSEG_EXT_TYPE	(4)
++#else
++#define NR_CURSEG_EXT_TYPE	(0)
++#endif
++#define NR_CURSEG_TYPE		(NR_CURSEG_INMEM_TYPE + NR_CURSEG_PERSIST_TYPE + \
++					NR_CURSEG_EXT_TYPE)
+ 
+ enum log_type {
+ 	CURSEG_HOT_DATA	= 0,	/* directory entry blocks */
+@@ -1103,6 +1109,12 @@
+ 	CURSEG_COLD_DATA_PINNED = NR_PERSISTENT_LOG,
+ 				/* pinned file that needs consecutive block address */
+ 	CURSEG_ALL_DATA_ATGC,	/* SSR alloctor in hot/warm/cold data area */
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++	CURSEG_EXT_HOT_DATA,	/* hybrid UFS extension data logs */
++	CURSEG_EXT_WARM_DATA,
++	CURSEG_EXT_COLD_DATA,
++	CURSEG_EXT_COLD_DATA_PINNED,
++#endif
+ 	NO_CHECK_TYPE,		/* number of persistent & inmem log */
+ };
+ 
+@@ -1303,6 +1315,7 @@
+ 	sector_t *last_block;		/* last block number in bio */
+ #ifdef CONFIG_F2FS_FS_HYBRID_UFS
+ 	int alloc_range;		/* hybrid allocation range */
++	bool no_fallback;		/* GC migration must not borrow source */
+ #endif
+ };
+ 
+@@ -1401,9 +1414,7 @@
+ 	bool one_time;			/* require one time GC in one migration unit */
+ 	unsigned int nr_free_secs;	/* # of free sections to do GC */
+ 	struct f2fs_lock_context lc;	/* lock context for gc_lock */
+-#ifdef CONFIG_F2FS_FS_HYBRID_UFS
+-	int dir;			/* hybrid migration direction */
+-#endif
++	int dir;			/* hybrid migration direction (UNSPEC if off) */
+ };
+ 
+ /*
+@@ -1668,11 +1679,14 @@
+ #define MAX_COMPRESS_LOG_SIZE		8
+ #define MAX_COMPRESS_WINDOW_SIZE(log_size)	((PAGE_SIZE) << (log_size))
+ 
+-#ifdef CONFIG_F2FS_FS_HYBRID_UFS
+ /*
+  * Xiaomi hybrid UFS layout, recovered from the stock BTF.  The original
+  * image uses these values as allocation policy hints; they do not alter
+  * the on-disk format.
++ *
++ * The policy enums stay outside CONFIG_F2FS_FS_HYBRID_UFS so that the
++ * generic GC path can carry an "unspecified" direction when the feature is
++ * compiled out.
+  */
+ enum alloc_range_mode {
+ 	ALLOC_ALL = 0,
+@@ -1689,6 +1703,7 @@
+ 	UNSPEC,
+ };
+ 
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
+ struct f2fs_die_info {
+ 	block_t start;
+ 	unsigned int start_segno;
+@@ -3934,22 +3949,20 @@
+ 
+ #ifdef CONFIG_F2FS_FS_HYBRID_UFS
+ bool f2fs_hw_support_hybrid(struct f2fs_sb_info *sbi);
+-void f2fs_hw_hybrid_get_avail(struct f2fs_sb_info *sbi, u32 *main_avail,
+-			      u32 *ext_avail);
+ int f2fs_get_alloc_range(struct f2fs_sb_info *sbi, bool is_data, int temp);
+ int f2fs_init_hybrid(struct f2fs_sb_info *sbi);
++int f2fs_init_ext_cursegs(struct f2fs_sb_info *sbi);
++void f2fs_hybrid_refresh_free(struct f2fs_sb_info *sbi);
++void f2fs_hybrid_update_seg(struct f2fs_sb_info *sbi, unsigned int segno,
++			    bool alloc);
++bool f2fs_hybrid_seg_in_range(struct f2fs_sb_info *sbi, unsigned int segno,
++			      int range);
+ void f2fs_disable_hybrid(struct f2fs_sb_info *sbi, const char *reason);
+ void f2fs_set_inode_dst_flag(struct f2fs_sb_info *sbi, struct inode *inode);
+ #else
+ static inline bool f2fs_hw_support_hybrid(struct f2fs_sb_info *sbi)
+ {
+ 	return false;
+-}
+-static inline void f2fs_hw_hybrid_get_avail(struct f2fs_sb_info *sbi,
+-					    u32 *main_avail, u32 *ext_avail)
+-{
+-	*main_avail = 0;
+-	*ext_avail = 0;
+ }
+ static inline int f2fs_get_alloc_range(struct f2fs_sb_info *sbi,
+ 					bool is_data, int temp)
+@@ -4013,7 +4026,7 @@
+ void f2fs_do_write_meta_page(struct f2fs_sb_info *sbi, struct folio *folio,
+ 						enum iostat_type io_type);
+ void f2fs_do_write_node_page(unsigned int nid, struct f2fs_io_info *fio);
+-void f2fs_outplace_write_data(struct dnode_of_data *dn,
++int f2fs_outplace_write_data(struct dnode_of_data *dn,
+ 			struct f2fs_io_info *fio);
+ int f2fs_inplace_write_data(struct f2fs_io_info *fio);
+ void f2fs_do_replace_block(struct f2fs_sb_info *sbi, struct f2fs_summary *sum,
+@@ -4029,7 +4042,7 @@
+ int f2fs_allocate_data_block(struct f2fs_sb_info *sbi, struct page *page,
+ 			block_t old_blkaddr, block_t *new_blkaddr,
+ 			struct f2fs_summary *sum, int type,
+-			struct f2fs_io_info *fio);
++			struct f2fs_io_info *fio, bool no_fallback);
+ void f2fs_update_device_state(struct f2fs_sb_info *sbi, nid_t ino,
+ 					block_t blkaddr, unsigned int blkcnt);
+ void f2fs_wait_on_page_writeback(struct page *page,
+@@ -4196,7 +4209,7 @@
+ /* victim selection function for cleaning and SSR */
+ int f2fs_get_victim(struct f2fs_sb_info *sbi, unsigned int *result,
+ 			int gc_type, int type, char alloc_mode,
+-			unsigned long long age, bool one_time);
++			unsigned long long age, bool one_time, int alloc_range);
+ 
+ /*
+  * recovery.c
+@@ -4373,6 +4386,10 @@
+ 		((sbi)->segment_count[(curseg)->alloc_type]++)
+ #define stat_inc_block_count(sbi, curseg)				\
+ 		((sbi)->block_count[(curseg)->alloc_type]++)
++#define stat_dec_seg_type(sbi, curseg)					\
++		((sbi)->segment_count[(curseg)->alloc_type]--)
++#define stat_dec_block_count(sbi, curseg)				\
++		((sbi)->block_count[(curseg)->alloc_type]--)
+ #define stat_inc_inplace_blocks(sbi)					\
+ 		(atomic_inc(&(sbi)->inplace_count))
+ #define stat_update_max_atomic_write(inode)				\
+@@ -4442,6 +4459,8 @@
+ #define stat_inc_meta_count(sbi, blkaddr)		do { } while (0)
+ #define stat_inc_seg_type(sbi, curseg)			do { } while (0)
+ #define stat_inc_block_count(sbi, curseg)		do { } while (0)
++#define stat_dec_seg_type(sbi, curseg)			do { } while (0)
++#define stat_dec_block_count(sbi, curseg)		do { } while (0)
+ #define stat_inc_inplace_blocks(sbi)			do { } while (0)
+ #define stat_inc_gc_call_count(sbi, foreground)		do { } while (0)
+ #define stat_inc_gc_sec_count(sbi, type, gc_type)	do { } while (0)
+diff --git a/fs/f2fs/segment.h b/fs/f2fs/segment.h
+--- a/fs/f2fs/segment.h
++++ b/fs/f2fs/segment.h
+@@ -8,6 +8,12 @@
+ #include <linux/blkdev.h>
+ #include <linux/backing-dev.h>
+ 
++struct f2fs_sb_info;
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++void f2fs_hybrid_update_seg(struct f2fs_sb_info *sbi, unsigned int segno,
++			    bool alloc);
++#endif
++
+ /* constant macro */
+ #define NULL_SEGNO			((unsigned int)(~0))
+ #define NULL_SECNO			((unsigned int)(~0))
+@@ -33,6 +39,16 @@
+ {
+ 	f2fs_bug_on(sbi, seg_type >= NR_PERSISTENT_LOG);
+ }
++
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++#define IS_CURSEG_EXT(sbi, seg)						\
++	(((seg) == CURSEG_I(sbi, CURSEG_EXT_HOT_DATA)->segno) ||	\
++	 ((seg) == CURSEG_I(sbi, CURSEG_EXT_WARM_DATA)->segno) ||	\
++	 ((seg) == CURSEG_I(sbi, CURSEG_EXT_COLD_DATA)->segno) ||	\
++	 ((seg) == CURSEG_I(sbi, CURSEG_EXT_COLD_DATA_PINNED)->segno))
++#else
++#define IS_CURSEG_EXT(sbi, seg)	false
++#endif
+ 
+ #define IS_CURSEG(sbi, seg)						\
+ 	(((seg) == CURSEG_I(sbi, CURSEG_HOT_DATA)->segno) ||	\
+@@ -42,7 +58,22 @@
+ 	 ((seg) == CURSEG_I(sbi, CURSEG_WARM_NODE)->segno) ||	\
+ 	 ((seg) == CURSEG_I(sbi, CURSEG_COLD_NODE)->segno) ||	\
+ 	 ((seg) == CURSEG_I(sbi, CURSEG_COLD_DATA_PINNED)->segno) ||	\
+-	 ((seg) == CURSEG_I(sbi, CURSEG_ALL_DATA_ATGC)->segno))
++	 ((seg) == CURSEG_I(sbi, CURSEG_ALL_DATA_ATGC)->segno) ||	\
++	 IS_CURSEG_EXT(sbi, seg))
++
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++#define IS_CURSEC_EXT(sbi, secno)					\
++	(((secno) == CURSEG_I(sbi, CURSEG_EXT_HOT_DATA)->segno /	\
++	  SEGS_PER_SEC(sbi)) ||	\
++	 ((secno) == CURSEG_I(sbi, CURSEG_EXT_WARM_DATA)->segno /	\
++	  SEGS_PER_SEC(sbi)) ||	\
++	 ((secno) == CURSEG_I(sbi, CURSEG_EXT_COLD_DATA)->segno /	\
++	  SEGS_PER_SEC(sbi)) ||	\
++	 ((secno) == CURSEG_I(sbi, CURSEG_EXT_COLD_DATA_PINNED)->segno /	\
++	  SEGS_PER_SEC(sbi)))
++#else
++#define IS_CURSEC_EXT(sbi, secno)	false
++#endif
+ 
+ #define IS_CURSEC(sbi, secno)						\
+ 	(((secno) == CURSEG_I(sbi, CURSEG_HOT_DATA)->segno /		\
+@@ -60,7 +91,8 @@
+ 	 ((secno) == CURSEG_I(sbi, CURSEG_COLD_DATA_PINNED)->segno /	\
+ 	  SEGS_PER_SEC(sbi)) ||	\
+ 	 ((secno) == CURSEG_I(sbi, CURSEG_ALL_DATA_ATGC)->segno /	\
+-	  SEGS_PER_SEC(sbi)))
++	  SEGS_PER_SEC(sbi)) ||	\
++	 IS_CURSEC_EXT(sbi, secno))
+ 
+ #define MAIN_BLKADDR(sbi)						\
+ 	(SM_I(sbi) ? SM_I(sbi)->main_blkaddr : 				\
+@@ -444,6 +476,10 @@
+ 		free_i->free_sections++;
+ 	}
+ 	spin_unlock(&free_i->segmap_lock);
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++	if (F2FS_OPTION(sbi).ext_start)
++		f2fs_hybrid_update_seg(sbi, segno, false);
++#endif
+ }
+ 
+ static inline void __set_inuse(struct f2fs_sb_info *sbi,
+@@ -456,6 +492,10 @@
+ 	free_i->free_segments--;
+ 	if (!test_and_set_bit(secno, free_i->free_secmap))
+ 		free_i->free_sections--;
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++	if (F2FS_OPTION(sbi).ext_start)
++		f2fs_hybrid_update_seg(sbi, segno, true);
++#endif
+ }
+ 
+ static inline void __set_test_and_free(struct f2fs_sb_info *sbi,
+@@ -472,6 +512,10 @@
+ 	if (!ret)
+ 		goto unlock_out;
+ 
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++	if (F2FS_OPTION(sbi).ext_start)
++		f2fs_hybrid_update_seg(sbi, segno, false);
++#endif
+ 	free_i->free_segments++;
+ 
+ 	if (!inmem && IS_CURSEC(sbi, secno))
+@@ -509,6 +553,10 @@
+ 		free_i->free_segments--;
+ 		if (!test_and_set_bit(secno, free_i->free_secmap))
+ 			free_i->free_sections--;
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++		if (F2FS_OPTION(sbi).ext_start)
++			f2fs_hybrid_update_seg(sbi, segno, true);
++#endif
+ 	}
+ 	spin_unlock(&free_i->segmap_lock);
+ }
+diff --git a/fs/f2fs/segment.c b/fs/f2fs/segment.c
+--- a/fs/f2fs/segment.c
++++ b/fs/f2fs/segment.c
+@@ -2753,7 +2753,8 @@
+  * This function should be returned with success, otherwise BUG
+  */
+ static int get_new_segment(struct f2fs_sb_info *sbi,
+-			unsigned int *newseg, bool new_sec, bool pinning)
++			unsigned int *newseg, bool new_sec, bool pinning,
++			bool is_ext, bool allow_fallback)
+ {
+ 	struct free_segmap_info *free_i = FREE_I(sbi);
+ 	unsigned int segno, secno, zoneno;
+@@ -2770,6 +2771,70 @@
+ 		ret = -ENOSPC;
+ 		goto out_unlock;
+ 	}
++
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++	/*
++	 * Hybrid regions are disjoint ranges of the normal main area.  Keep
++	 * the search inside the requested range; the stock section/zone walk
++	 * below would otherwise hand out a segment from the other region.
++	 */
++	if (F2FS_OPTION(sbi).ext_start && sbi->hi.main.len &&
++	    sbi->hi.ext.len) {
++		struct f2fs_hybrid_info *hi = &sbi->hi;
++		unsigned int start, count;
++
++		if (is_ext) {
++			start = hi->ext.start_segno;
++			count = hi->ext.len >> sbi->log_blocks_per_seg;
++		} else {
++			start = hi->main.start_segno;
++			count = hi->main.len >> sbi->log_blocks_per_seg;
++		}
++		if (!count || start >= MAIN_SEGS(sbi)) {
++			ret = -ENOSPC;
++			goto out_unlock;
++		}
++		if (start + count > MAIN_SEGS(sbi))
++			count = MAIN_SEGS(sbi) - start;
++		segno = find_next_zero_bit(free_i->free_segmap,
++					   start + count, start);
++		if (segno >= start + count) {
++			/*
++			 * One region can be full while the other still has
++			 * free segments.  Borrow from the other region instead
++			 * of taking the global ENOSPC path, which would stop
++			 * checkpoint for a non-pinned write.  The cursor keeps
++			 * its logical type; accounting uses the real segno.
++			 */
++			if (pinning || !allow_fallback) {
++				ret = -ENOSPC;
++				goto out_unlock;
++			}
++			if (is_ext) {
++				start = hi->main.start_segno;
++				count = hi->main.len >>
++					sbi->log_blocks_per_seg;
++			} else {
++				start = hi->ext.start_segno;
++				count = hi->ext.len >>
++					sbi->log_blocks_per_seg;
++			}
++			if (!count || start >= MAIN_SEGS(sbi)) {
++				ret = -ENOSPC;
++				goto out_unlock;
++			}
++			if (start + count > MAIN_SEGS(sbi))
++				count = MAIN_SEGS(sbi) - start;
++			segno = find_next_zero_bit(free_i->free_segmap,
++						   start + count, start);
++			if (segno >= start + count) {
++				ret = -ENOSPC;
++				goto out_unlock;
++			}
++		}
++		goto got_it;
++	}
++#endif
+ 
+ 	if (!new_sec && ((*newseg + 1) % SEGS_PER_SEC(sbi))) {
+ 		segno = find_next_zero_bit(free_i->free_segmap,
+@@ -2860,7 +2925,7 @@
+ out_unlock:
+ 	spin_unlock(&free_i->segmap_lock);
+ 
+-	if (ret == -ENOSPC && !pinning)
++	if (ret == -ENOSPC && !pinning && allow_fallback)
+ 		f2fs_stop_checkpoint(sbi, false, STOP_CP_REASON_NO_SEGMENT);
+ 	return ret;
+ }
+@@ -2944,18 +3009,27 @@
+  * Allocate a current working segment.
+  * This function always allocates a free segment in LFS manner.
+  */
+-static int new_curseg(struct f2fs_sb_info *sbi, int type, bool new_sec)
++static int new_curseg(struct f2fs_sb_info *sbi, int type, bool new_sec,
++		      bool allow_fallback)
+ {
+ 	struct curseg_info *curseg = CURSEG_I(sbi, type);
+ 	unsigned int segno = curseg->segno;
++	bool is_ext = false;
+ 	bool pinning = type == CURSEG_COLD_DATA_PINNED;
+ 	int ret;
+ 
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++	is_ext = type >= CURSEG_EXT_HOT_DATA;
++	if (type == CURSEG_EXT_COLD_DATA_PINNED)
++		pinning = true;
++#endif
++
+ 	if (curseg->inited)
+ 		write_sum_page(sbi, curseg->sum_blk, GET_SUM_BLOCK(sbi, segno));
+ 
+ 	segno = __get_next_segno(sbi, type);
+-	ret = get_new_segment(sbi, &segno, new_sec, pinning);
++	ret = get_new_segment(sbi, &segno, new_sec, pinning, is_ext,
++			      allow_fallback);
+ 	if (ret) {
+ 		if (ret == -ENOSPC)
+ 			reset_curseg_fields(curseg);
+@@ -2971,6 +3045,35 @@
+ 	return 0;
+ }
+ 
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++int f2fs_init_ext_cursegs(struct f2fs_sb_info *sbi)
++{
++	int type, ret;
++
++	if (!F2FS_OPTION(sbi).ext_start)
++		return 0;
++
++	/*
++	 * The extension pinned cursor is not used: pinned writes stay on the
++	 * MAIN CURSEG_COLD_DATA_PINNED section reserved by
++	 * f2fs_allocate_pinning_section().  Skipping it also lets a hybrid
++	 * filesystem mount when the ext region has too few free segments for
++	 * all four extension cursors.
++	 */
++	for (type = CURSEG_EXT_HOT_DATA;
++	     type <= CURSEG_EXT_COLD_DATA; type++) {
++		ret = new_curseg(sbi, type, true, true);
++		if (ret) {
++			f2fs_err(sbi,
++				 "Failed to initialize hybrid ext curseg %d (%d)",
++				 type, ret);
++			return ret;
++		}
++	}
++	return 0;
++}
++#endif
++
+ static int __next_free_blkoff(struct f2fs_sb_info *sbi,
+ 					int segno, block_t start)
+ {
+@@ -3056,7 +3159,7 @@
+ 	} else {
+ 		/* allocate cold segment by default */
+ 		curseg->seg_type = CURSEG_COLD_DATA;
+-		ret = new_curseg(sbi, type, true);
++		ret = new_curseg(sbi, type, true, true);
+ 	}
+ 	stat_inc_seg_type(sbi, curseg);
+ 	return ret;
+@@ -3132,6 +3235,21 @@
+ 
+ void f2fs_save_inmem_curseg(struct f2fs_sb_info *sbi)
+ {
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++	int type;
++
++	/*
++	 * The on-disk checkpoint journals only cover the six persistent logs
++	 * (0..5).  Extension cursors (8..11) must have their summary blocks
++	 * written to the SSA at every checkpoint, exactly like the stock
++	 * kernel does, or a reboot leaves SIT and SSA inconsistent.
++	 */
++	if (F2FS_OPTION(sbi).ext_start) {
++		for (type = CURSEG_EXT_HOT_DATA;
++		     type <= CURSEG_EXT_COLD_DATA_PINNED; type++)
++			__f2fs_save_inmem_curseg(sbi, type);
++	}
++#endif
+ 	__f2fs_save_inmem_curseg(sbi, CURSEG_COLD_DATA_PINNED);
+ 
+ 	if (sbi->am.atgc_enabled)
+@@ -3157,6 +3275,15 @@
+ 
+ void f2fs_restore_inmem_curseg(struct f2fs_sb_info *sbi)
+ {
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++	int type;
++
++	if (F2FS_OPTION(sbi).ext_start) {
++		for (type = CURSEG_EXT_HOT_DATA;
++		     type <= CURSEG_EXT_COLD_DATA_PINNED; type++)
++			__f2fs_restore_inmem_curseg(sbi, type);
++	}
++#endif
+ 	__f2fs_restore_inmem_curseg(sbi, CURSEG_COLD_DATA_PINNED);
+ 
+ 	if (sbi->am.atgc_enabled)
+@@ -3170,13 +3297,20 @@
+ 	unsigned segno = NULL_SEGNO;
+ 	unsigned short seg_type = curseg->seg_type;
+ 	int i, cnt;
++	int alloc_range = ALLOC_ALL;
+ 	bool reversed = false;
+ 
+ 	sanity_check_seg_type(sbi, seg_type);
++
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++	/* SSR is kept in the ordinary main area; ext cursors use LFS only. */
++	if (F2FS_OPTION(sbi).ext_start)
++		alloc_range = ALLOC_MAIN;
++#endif
+ 
+ 	/* f2fs_need_SSR() already forces to do this */
+ 	if (!f2fs_get_victim(sbi, &segno, BG_GC, seg_type,
+-				alloc_mode, age, false)) {
++				alloc_mode, age, false, alloc_range)) {
+ 		curseg->next_segno = segno;
+ 		return 1;
+ 	}
+@@ -3204,7 +3338,7 @@
+ 		if (i == seg_type)
+ 			continue;
+ 		if (!f2fs_get_victim(sbi, &segno, BG_GC, i,
+-					alloc_mode, age, false)) {
++					alloc_mode, age, false, alloc_range)) {
+ 			curseg->next_segno = segno;
+ 			return 1;
+ 		}
+@@ -3254,7 +3388,7 @@
+ 	if (f2fs_need_SSR(sbi) && get_ssr_segment(sbi, type, SSR, 0))
+ 		ret = change_curseg(sbi, type);
+ 	else
+-		ret = new_curseg(sbi, type, true);
++		ret = new_curseg(sbi, type, true, true);
+ 
+ 	stat_inc_seg_type(sbi, curseg);
+ 
+@@ -3289,7 +3423,7 @@
+ 
+ allocate:
+ 	old_segno = curseg->segno;
+-	err = new_curseg(sbi, type, true);
++	err = new_curseg(sbi, type, true, true);
+ 	if (err)
+ 		return err;
+ 	stat_inc_seg_type(sbi, curseg);
+@@ -3734,16 +3868,79 @@
+ int f2fs_allocate_data_block(struct f2fs_sb_info *sbi, struct page *page,
+ 		block_t old_blkaddr, block_t *new_blkaddr,
+ 		struct f2fs_summary *sum, int type,
+-		struct f2fs_io_info *fio)
++		struct f2fs_io_info *fio, bool no_fallback)
+ {
+ 	struct sit_info *sit_i = SIT_I(sbi);
+-	struct curseg_info *curseg = CURSEG_I(sbi, type);
++	struct curseg_info *curseg;
+ 	unsigned long long old_mtime;
+ 	bool from_gc = (type == CURSEG_ALL_DATA_ATGC);
+ 	struct seg_entry *se = NULL;
+ 	bool segment_full = false;
++	bool allow_fallback = !no_fallback;
++	bool hybrid_rollback = false;
++	bool new_curseg_used = false;
++	bool sit_updated = false;
++	unsigned int saved_segno = NULL_SEGNO;
++	unsigned int saved_next_blkoff = 0;
++	unsigned int saved_next_segno = NULL_SEGNO;
++	unsigned int saved_fragment = 0;
++	int saved_alloc_type = LFS;
++	bool saved_inited = false;
++	struct f2fs_summary saved_sum;
++	struct seg_entry *saved_old_se = NULL;
++	struct seg_entry *saved_new_se = NULL;
++	unsigned long long saved_old_mtime = 0;
++	unsigned long long saved_new_mtime = 0;
++	unsigned int saved_new_off = 0;
++	unsigned int saved_old_off = 0;
++	unsigned int saved_new_ckpt_blocks = 0;
++	unsigned int saved_old_ckpt_blocks = 0;
++	bool saved_new_ckpt_bit = false;
++	bool saved_old_ckpt_bit = false;
++	bool saved_new_discard_bit = false;
++	bool saved_old_discard_bit = false;
++	block_t saved_unusable_blocks = 0;
+ 	int ret = 0;
+ 
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++	if (fio && fio->no_fallback)
++		allow_fallback = false;
++	/*
++	 * Only the hybrid cross-region migration path can recover from a
++	 * new_curseg() failure; everything else keeps the stock failure
++	 * handling and must not pay for the rollback snapshots.
++	 */
++	hybrid_rollback = F2FS_OPTION(sbi).ext_start && !allow_fallback;
++#endif
++
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++	if (fio && F2FS_OPTION(sbi).ext_start &&
++	    type <= CURSEG_COLD_DATA_PINNED) {
++		bool is_data = (type <= CURSEG_COLD_DATA ||
++				type == CURSEG_COLD_DATA_PINNED);
++		int range = fio->alloc_range;
++
++		/*
++		 * f2fs_allocate_pinning_section() reserves a MAIN
++		 * CURSEG_COLD_DATA_PINNED section.  Keep the actual
++		 * allocation on that cursor instead of remapping it to the
++		 * extension pinned cursor.
++		 */
++		if (type == CURSEG_COLD_DATA_PINNED)
++			range = ALLOC_MAIN;
++		else if (range == ALLOC_ALL)
++			range = f2fs_get_alloc_range(sbi, is_data, fio->temp);
++		fio->alloc_range = range;
++		if (range == ALLOC_EXT && is_data) {
++			if (type <= CURSEG_COLD_DATA)
++				type = CURSEG_EXT_HOT_DATA + type;
++			else
++				type = CURSEG_EXT_COLD_DATA_PINNED;
++		}
++	}
++#endif
++
++	curseg = CURSEG_I(sbi, type);
+ 	f2fs_down_read(&SM_I(sbi)->curseg_lock);
+ 
+ 	mutex_lock(&curseg->curseg_mutex);
+@@ -3753,6 +3950,44 @@
+ 		ret = -ENOSPC;
+ 		goto out_err;
+ 	}
++
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++	/*
++	 * A no-fallback allocation must not keep writing through a cursor
++	 * that a normal write borrowed into the other region.  Move the
++	 * cursor into the requested range before consuming a block;
++	 * otherwise GC could migrate data back into the source region
++	 * without ever reaching the segment-full check.
++	 */
++	if (F2FS_OPTION(sbi).ext_start && !allow_fallback) {
++		int want = ALLOC_MAIN;
++
++		if (fio && (fio->alloc_range == ALLOC_EXT ||
++			    fio->alloc_range == ALLOC_MAIN))
++			want = fio->alloc_range;
++		else if (type >= CURSEG_EXT_HOT_DATA)
++			want = ALLOC_EXT;
++
++		if (!f2fs_hybrid_seg_in_range(sbi, curseg->segno, want)) {
++			unsigned int old_segno = curseg->segno;
++			unsigned int old_next_segno = curseg->next_segno;
++			bool old_inited = curseg->inited;
++
++			ret = new_curseg(sbi, type, false, false);
++			if (ret) {
++				f2fs_warn_ratelimited(sbi,
++					"hybrid: no segment in target region (cursor %u, range %d), keeping cursor",
++					old_segno, want);
++				curseg->segno = old_segno;
++				curseg->next_segno = old_next_segno;
++				curseg->inited = old_inited;
++				goto out_err;
++			}
++			stat_inc_seg_type(sbi, curseg);
++			locate_dirty_segment(sbi, old_segno);
++		}
++	}
++#endif
+ 
+ 	if (from_gc) {
+ 		f2fs_bug_on(sbi, GET_SEGNO(sbi, old_blkaddr) == NULL_SEGNO);
+@@ -3763,6 +3998,16 @@
+ 	*new_blkaddr = NEXT_FREE_BLKADDR(sbi, curseg);
+ 
+ 	f2fs_bug_on(sbi, curseg->next_blkoff >= BLKS_PER_SEG(sbi));
++
++	if (hybrid_rollback) {
++		saved_segno = curseg->segno;
++		saved_next_blkoff = curseg->next_blkoff;
++		saved_next_segno = curseg->next_segno;
++		saved_fragment = curseg->fragment_remained_chunk;
++		saved_alloc_type = curseg->alloc_type;
++		saved_inited = curseg->inited;
++		saved_sum = curseg->sum_blk->entries[saved_next_blkoff];
++	}
+ 
+ 	f2fs_wait_discard_bio(sbi, *new_blkaddr);
+ 
+@@ -3778,6 +4023,38 @@
+ 		segment_full = true;
+ 	stat_inc_block_count(sbi, curseg);
+ 
++	if (hybrid_rollback) {
++		saved_new_se = get_seg_entry(sbi, GET_SEGNO(sbi, *new_blkaddr));
++		saved_new_mtime = saved_new_se->mtime;
++		if (GET_SEGNO(sbi, old_blkaddr) != NULL_SEGNO) {
++			saved_old_se =
++				get_seg_entry(sbi, GET_SEGNO(sbi, old_blkaddr));
++			saved_old_mtime = saved_old_se->mtime;
++		}
++
++		saved_new_off = GET_BLKOFF_FROM_SEG0(sbi, *new_blkaddr);
++		saved_new_ckpt_blocks = saved_new_se->ckpt_valid_blocks;
++		saved_new_ckpt_bit = f2fs_test_bit(saved_new_off,
++						saved_new_se->ckpt_valid_map);
++		if (f2fs_block_unit_discard(sbi))
++			saved_new_discard_bit = f2fs_test_bit(saved_new_off,
++						saved_new_se->discard_map);
++		if (saved_old_se) {
++			saved_old_off = GET_BLKOFF_FROM_SEG0(sbi, old_blkaddr);
++			saved_old_ckpt_blocks =
++				saved_old_se->ckpt_valid_blocks;
++			saved_old_ckpt_bit = f2fs_test_bit(saved_old_off,
++						saved_old_se->ckpt_valid_map);
++			if (f2fs_block_unit_discard(sbi))
++				saved_old_discard_bit = f2fs_test_bit(
++						saved_old_off,
++						saved_old_se->discard_map);
++		}
++		spin_lock(&sbi->stat_lock);
++		saved_unusable_blocks = sbi->unusable_block_count;
++		spin_unlock(&sbi->stat_lock);
++	}
++
+ 	if (from_gc) {
+ 		old_mtime = get_segment_mtime(sbi, old_blkaddr);
+ 	} else {
+@@ -3792,6 +4069,7 @@
+ 	 */
+ 	update_sit_entry(sbi, *new_blkaddr, 1);
+ 	update_sit_entry(sbi, old_blkaddr, -1);
++	sit_updated = true;
+ 
+ 	/*
+ 	 * If the current segment is full, flush it out and replace it with a
+@@ -3810,15 +4088,128 @@
+ 			ret = get_atssr_segment(sbi, type, se->type,
+ 						AT_SSR, se->mtime);
+ 		} else {
+-			if (need_new_seg(sbi, type))
+-				ret = new_curseg(sbi, type, false);
+-			else
++			bool force_lfs = false;
++
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++			force_lfs = F2FS_OPTION(sbi).ext_start &&
++				(type <= CURSEG_COLD_DATA ||
++				 type == CURSEG_COLD_DATA_PINNED ||
++				 type >= CURSEG_EXT_HOT_DATA);
++#endif
++			/*
++			 * Prefer LFS for hybrid data types: SSR walks the
++			 * ordinary main area and would defeat the region
++			 * separation.  Do not call need_new_seg() in that
++			 * case, since it performs an SSR victim search.
++			 */
++			if (force_lfs || need_new_seg(sbi, type)) {
++				new_curseg_used = true;
++				ret = new_curseg(sbi, type, false,
++						 allow_fallback);
++			} else {
+ 				ret = change_curseg(sbi, type);
++			}
+ 			stat_inc_seg_type(sbi, curseg);
+ 		}
+ 
+-		if (ret)
++		if (ret) {
++			/*
++			 * new_curseg() can fail with -ENOSPC in the hybrid
++			 * no-fallback path without stopping the checkpoint.
++			 * The block was never written, so undo the cursor and
++			 * SIT updates.  Otherwise the inode's old mapping
++			 * would point at a block that SIT marks invalid, and
++			 * the GC victim's valid block count would drop even
++			 * though its block was not migrated.
++			 */
++			if (hybrid_rollback && new_curseg_used && !from_gc &&
++			    sit_updated &&
++			    (ret == -EAGAIN ||
++			     (ret == -ENOSPC && !allow_fallback))) {
++				f2fs_warn_ratelimited(sbi,
++					"hybrid: new segment allocation failed (%d), rolling back block %u",
++					ret, *new_blkaddr);
++				update_sit_entry(sbi, *new_blkaddr, -1);
++				update_sit_entry(sbi, old_blkaddr, 1);
++
++				/*
++				 * The inverse calls restore cur_valid_map and
++				 * valid_blocks, but not the checkpoint bitmap:
++				 * the +1 leaves ckpt_valid_map set and the -1
++				 * never clears it.  With checkpoint disabled the
++				 * temporary release may also have bumped
++				 * unusable_block_count.  Restore both so a
++				 * failed allocation does not leak checkpoint
++				 * space accounting.
++				 */
++				if (saved_new_ckpt_bit)
++					f2fs_set_bit(saved_new_off,
++						saved_new_se->ckpt_valid_map);
++				else
++					f2fs_clear_bit(saved_new_off,
++						saved_new_se->ckpt_valid_map);
++				saved_new_se->ckpt_valid_blocks =
++					saved_new_ckpt_blocks;
++				if (saved_old_se) {
++					if (saved_old_ckpt_bit)
++						f2fs_set_bit(saved_old_off,
++							saved_old_se->ckpt_valid_map);
++					else
++						f2fs_clear_bit(saved_old_off,
++							saved_old_se->ckpt_valid_map);
++					saved_old_se->ckpt_valid_blocks =
++						saved_old_ckpt_blocks;
++				}
++				spin_lock(&sbi->stat_lock);
++				sbi->unusable_block_count =
++					saved_unusable_blocks;
++				spin_unlock(&sbi->stat_lock);
++
++				if (f2fs_block_unit_discard(sbi)) {
++					/*
++					 * The new block's inverse release
++					 * cleared its discard bit; the old
++					 * block's inverse alloc set it.  Put
++					 * the original bits back and apply the
++					 * exact counter delta instead of
++					 * replacing the global count.
++					 */
++					if (saved_new_discard_bit) {
++						f2fs_set_bit(saved_new_off,
++							saved_new_se->discard_map);
++						sbi->discard_blks--;
++					}
++					if (saved_old_se &&
++					    !saved_old_discard_bit) {
++						f2fs_clear_bit(saved_old_off,
++							saved_old_se->discard_map);
++						sbi->discard_blks++;
++					}
++				}
++
++				if (saved_new_se)
++					saved_new_se->mtime = saved_new_mtime;
++				if (saved_old_se)
++					saved_old_se->mtime = saved_old_mtime;
++
++				curseg->inited = saved_inited;
++				curseg->segno = saved_segno;
++				curseg->next_blkoff = saved_next_blkoff;
++				curseg->next_segno = saved_next_segno;
++				curseg->alloc_type = saved_alloc_type;
++				curseg->fragment_remained_chunk =
++					saved_fragment;
++				curseg->sum_blk->entries[saved_next_blkoff] =
++					saved_sum;
++				stat_dec_block_count(sbi, curseg);
++				stat_dec_seg_type(sbi, curseg);
++				if (curseg->inited)
++					write_sum_page(sbi, curseg->sum_blk,
++						GET_SUM_BLOCK(sbi,
++							curseg->segno));
++			}
+ 			goto out_err;
++		}
+ 	}
+ 
+ skip_new_segment:
+@@ -3908,24 +4299,38 @@
+ 	case CURSEG_ALL_DATA_ATGC:
+ 		seg_type = CURSEG_COLD_DATA;
+ 		break;
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++	case CURSEG_EXT_HOT_DATA:
++		seg_type = CURSEG_HOT_DATA;
++		break;
++	case CURSEG_EXT_WARM_DATA:
++		seg_type = CURSEG_WARM_DATA;
++		break;
++	case CURSEG_EXT_COLD_DATA:
++	case CURSEG_EXT_COLD_DATA_PINNED:
++		seg_type = CURSEG_COLD_DATA;
++		break;
++#endif
+ 	default:
+ 		break;
+ 	}
+ 	return seg_type;
+ }
+ 
+-static void do_write_page(struct f2fs_summary *sum, struct f2fs_io_info *fio)
++static int do_write_page(struct f2fs_summary *sum, struct f2fs_io_info *fio)
+ {
+ 	enum log_type type = __get_segment_type(fio);
+ 	int seg_type = log_type_to_seg_type(type);
+ 	bool keep_order = (f2fs_lfs_mode(fio->sbi) &&
+ 				seg_type == CURSEG_COLD_DATA);
++	int err;
+ 
+ 	if (keep_order)
+ 		f2fs_down_read(&fio->sbi->io_order_lock);
+ 
+-	if (f2fs_allocate_data_block(fio->sbi, fio->page, fio->old_blkaddr,
+-			&fio->new_blkaddr, sum, type, fio)) {
++	err = f2fs_allocate_data_block(fio->sbi, fio->page, fio->old_blkaddr,
++			&fio->new_blkaddr, sum, type, fio, false);
++	if (err) {
+ 		if (fscrypt_inode_uses_fs_layer_crypto(fio->page->mapping->host))
+ 			fscrypt_finalize_bounce_page(&fio->encrypted_page);
+ 		end_page_writeback(fio->page);
+@@ -3943,6 +4348,7 @@
+ out:
+ 	if (keep_order)
+ 		f2fs_up_read(&fio->sbi->io_order_lock);
++	return err;
+ }
+ 
+ void f2fs_do_write_meta_page(struct f2fs_sb_info *sbi, struct folio *folio,
+@@ -3976,25 +4382,29 @@
+ 	struct f2fs_summary sum;
+ 
+ 	set_summary(&sum, nid, 0, 0);
+-	do_write_page(&sum, fio);
++	(void)do_write_page(&sum, fio);
+ 
+ 	f2fs_update_iostat(fio->sbi, NULL, fio->io_type, F2FS_BLKSIZE);
+ }
+ 
+-void f2fs_outplace_write_data(struct dnode_of_data *dn,
++int f2fs_outplace_write_data(struct dnode_of_data *dn,
+ 					struct f2fs_io_info *fio)
+ {
+ 	struct f2fs_sb_info *sbi = fio->sbi;
+ 	struct f2fs_summary sum;
++	int err;
+ 
+ 	f2fs_bug_on(sbi, dn->data_blkaddr == NULL_ADDR);
+ 	if (fio->io_type == FS_DATA_IO || fio->io_type == FS_CP_DATA_IO)
+ 		f2fs_update_age_extent_cache(dn);
+ 	set_summary(&sum, dn->nid, dn->ofs_in_node, fio->version);
+-	do_write_page(&sum, fio);
++	err = do_write_page(&sum, fio);
++	if (err)
++		return err;
++
+ 	f2fs_update_data_blkaddr(dn, fio->new_blkaddr);
+-
+ 	f2fs_update_iostat(sbi, dn->inode, fio->io_type, F2FS_BLKSIZE);
++	return 0;
+ }
+ 
+ int f2fs_inplace_write_data(struct f2fs_io_info *fio)
+diff --git a/fs/f2fs/gc.c b/fs/f2fs/gc.c
+--- a/fs/f2fs/gc.c
++++ b/fs/f2fs/gc.c
+@@ -351,7 +351,7 @@
+ 		return 0;
+ }
+ 
+-static unsigned int check_bg_victims(struct f2fs_sb_info *sbi)
++static unsigned int check_bg_victims(struct f2fs_sb_info *sbi, int alloc_range)
+ {
+ 	struct dirty_seglist_info *dirty_i = DIRTY_I(sbi);
+ 	unsigned int secno;
+@@ -364,6 +364,11 @@
+ 	for_each_set_bit(secno, dirty_i->victim_secmap, MAIN_SECS(sbi)) {
+ 		if (sec_usage_check(sbi, secno))
+ 			continue;
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++		if (!f2fs_hybrid_seg_in_range(sbi,
++				GET_SEG_FROM_SEC(sbi, secno), alloc_range))
++			continue;
++#endif
+ 		clear_bit(secno, dirty_i->victim_secmap);
+ 		return GET_SEG_FROM_SEC(sbi, secno);
+ 	}
+@@ -780,7 +785,7 @@
+  */
+ int f2fs_get_victim(struct f2fs_sb_info *sbi, unsigned int *result,
+ 			int gc_type, int type, char alloc_mode,
+-			unsigned long long age, bool one_time)
++			unsigned long long age, bool one_time, int alloc_range)
+ {
+ 	struct dirty_seglist_info *dirty_i = DIRTY_I(sbi);
+ 	struct sit_info *sm = SIT_I(sbi);
+@@ -796,6 +801,11 @@
+ 	last_segment = MAIN_SECS(sbi) * SEGS_PER_SEC(sbi);
+ 
+ 	p.alloc_mode = alloc_mode;
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++	p.alloc_range = alloc_range;
++#else
++	(void)alloc_range;
++#endif
+ 	p.age = age;
+ 	p.age_threshold = sbi->am.age_threshold;
+ 	if (one_time) {
+@@ -817,6 +827,12 @@
+ 		SIT_I(sbi)->dirty_min_mtime = ULLONG_MAX;
+ 
+ 	if (*result != NULL_SEGNO) {
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++		if (!f2fs_hybrid_seg_in_range(sbi, *result, p.alloc_range)) {
++			ret = -ENODATA;
++			goto out;
++		}
++#endif
+ 		if (!get_valid_blocks(sbi, *result, false)) {
+ 			ret = -ENODATA;
+ 			goto out;
+@@ -837,6 +853,17 @@
+ 		goto out;
+ 
+ 	if (__is_large_section(sbi) && p.alloc_mode == LFS) {
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++		if (sbi->next_victim_seg[BG_GC] != NULL_SEGNO &&
++		    !f2fs_hybrid_seg_in_range(sbi,
++				sbi->next_victim_seg[BG_GC], p.alloc_range))
++			sbi->next_victim_seg[BG_GC] = NULL_SEGNO;
++		if (gc_type == FG_GC &&
++		    sbi->next_victim_seg[FG_GC] != NULL_SEGNO &&
++		    !f2fs_hybrid_seg_in_range(sbi,
++				sbi->next_victim_seg[FG_GC], p.alloc_range))
++			sbi->next_victim_seg[FG_GC] = NULL_SEGNO;
++#endif
+ 		if (sbi->next_victim_seg[BG_GC] != NULL_SEGNO) {
+ 			p.min_segno = sbi->next_victim_seg[BG_GC];
+ 			*result = p.min_segno;
+@@ -854,7 +881,12 @@
+ 
+ 	last_victim = sm->last_victim[p.gc_mode];
+ 	if (p.alloc_mode == LFS && gc_type == FG_GC) {
+-		p.min_segno = check_bg_victims(sbi);
++		int alloc_range = ALLOC_ALL;
++
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++		alloc_range = p.alloc_range;
++#endif
++		p.min_segno = check_bg_victims(sbi, alloc_range);
+ 		if (p.min_segno != NULL_SEGNO)
+ 			goto got_it;
+ 	}
+@@ -894,6 +926,10 @@
+ 
+ 		secno = GET_SEC_FROM_SEG(sbi, segno);
+ 
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++		if (!f2fs_hybrid_seg_in_range(sbi, segno, p.alloc_range))
++			goto next;
++#endif
+ 		if (sec_usage_check(sbi, secno))
+ 			goto next;
+ 
+@@ -1331,7 +1367,8 @@
+  * This can be used to move blocks, aka LBAs, directly on disk.
+  */
+ static int move_data_block(struct inode *inode, block_t bidx,
+-				int gc_type, unsigned int segno, int off)
++				int gc_type, unsigned int segno, int off,
++				bool to_ext, bool no_fallback)
+ {
+ 	struct address_space *mapping = inode->i_mapping;
+ 	struct inode *atomic_inode = NULL;
+@@ -1356,6 +1393,13 @@
+ 				(fio.sbi->gc_mode != GC_URGENT_HIGH) ?
+ 				CURSEG_ALL_DATA_ATGC : CURSEG_COLD_DATA;
+ 
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++	if (to_ext)
++		type = CURSEG_EXT_COLD_DATA;
++#else
++	(void)to_ext;
++#endif
++
+ 	f2fs_down_read(&F2FS_I(inode)->i_sem);
+ 	if (f2fs_is_cow_file(inode)) {
+ 		atomic_inode = igrab(F2FS_I(inode)->atomic_inode);
+@@ -1448,10 +1492,10 @@
+ 
+ 	/* allocate block address */
+ 	err = f2fs_allocate_data_block(fio.sbi, NULL, fio.old_blkaddr, &newaddr,
+-				&sum, type, NULL);
++				&sum, type, NULL, no_fallback);
+ 	if (err) {
+ 		f2fs_put_page(mpage, 1);
+-		/* filesystem should shutdown, no need to recovery block */
++		/* allocation rolled back; no block mapping was committed */
+ 		goto up_out;
+ 	}
+ 
+@@ -1506,10 +1550,16 @@
+ }
+ 
+ static int move_data_page(struct inode *inode, block_t bidx, int gc_type,
+-							unsigned int segno, int off)
++			  unsigned int segno, int off, int alloc_range,
++			  bool no_fallback)
+ {
+ 	struct page *page;
+ 	int err = 0;
++
++#ifndef CONFIG_F2FS_FS_HYBRID_UFS
++	(void)alloc_range;
++	(void)no_fallback;
++#endif
+ 
+ 	page = f2fs_get_lock_data_page(inode, bidx, true);
+ 	if (IS_ERR(page))
+@@ -1544,6 +1594,10 @@
+ 			.encrypted_page = NULL,
+ 			.need_lock = LOCK_REQ,
+ 			.io_type = FS_GC_DATA_IO,
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++			.alloc_range = alloc_range,
++			.no_fallback = no_fallback,
++#endif
+ 		};
+ 		bool is_dirty = PageDirty(page);
+ 
+@@ -1583,7 +1637,8 @@
+  */
+ static int gc_data_segment(struct f2fs_sb_info *sbi, struct f2fs_summary *sum,
+ 		struct gc_inode_list *gc_list, unsigned int segno, int gc_type,
+-		bool force_migrate, struct blk_plug *plug)
++		bool force_migrate, struct blk_plug *plug, bool to_ext,
++		int alloc_range, bool no_fallback)
+ {
+ 	struct super_block *sb = sbi->sb;
+ 	struct f2fs_summary *entry;
+@@ -1733,10 +1788,13 @@
+ 								+ ofs_in_node;
+ 			if (f2fs_meta_inode_gc_required(inode))
+ 				err = move_data_block(inode, start_bidx,
+-							gc_type, segno, off);
++							gc_type, segno, off,
++							to_ext, no_fallback);
+ 			else
+ 				err = move_data_page(inode, start_bidx, gc_type,
+-								segno, off);
++								segno, off,
++								alloc_range,
++								no_fallback);
+ 
+ 			if (!err && (gc_type == FG_GC ||
+ 					f2fs_meta_inode_gc_required(inode)))
+@@ -1747,6 +1805,15 @@
+ 				f2fs_up_write(&fi->i_gc_rwsem[WRITE]);
+ 			}
+ 
++			/*
++			 * The target region is out of segments.  Stop this
++			 * segment instead of repeatedly failing allocations;
++			 * the victim keeps its remaining valid blocks and the
++			 * inode mapping is left untouched on failure.
++			 */
++			if (err == -ENOSPC)
++				return submitted;
++
+ 			stat_inc_data_blk_count(sbi, 1, gc_type);
+ 		}
+ 	}
+@@ -1761,14 +1828,14 @@
+ }
+ 
+ static int __get_victim(struct f2fs_sb_info *sbi, unsigned int *victim,
+-			int gc_type, bool one_time)
++			int gc_type, bool one_time, int alloc_range)
+ {
+ 	struct sit_info *sit_i = SIT_I(sbi);
+ 	int ret;
+ 
+ 	down_write(&sit_i->sentry_lock);
+ 	ret = f2fs_get_victim(sbi, victim, gc_type, NO_CHECK_TYPE,
+-			LFS, 0, one_time);
++			LFS, 0, one_time, alloc_range);
+ 	up_write(&sit_i->sentry_lock);
+ 	return ret;
+ }
+@@ -1776,8 +1843,11 @@
+ static int do_garbage_collect(struct f2fs_sb_info *sbi,
+ 				unsigned int start_segno,
+ 				struct gc_inode_list *gc_list, int gc_type,
+-				bool force_migrate, bool one_time)
+-{
++				bool force_migrate, bool one_time, int dir)
++{
++	bool to_ext = (dir == MAIN2EXT);
++	int alloc_range = ALLOC_ALL;
++	bool no_fallback = false;
+ 	struct page *sum_page;
+ 	struct f2fs_summary_block *sum;
+ 	struct blk_plug plug;
+@@ -1788,6 +1858,14 @@
+ 	unsigned char type;
+ 	unsigned char data_type;
+ 	int submitted = 0;
++
++	if (dir == MAIN2EXT) {
++		alloc_range = ALLOC_EXT;
++		no_fallback = true;
++	} else if (dir == EXT2MAIN) {
++		alloc_range = ALLOC_MAIN;
++		no_fallback = true;
++	}
+ 
+ 	if (__is_large_section(sbi)) {
+ 		sec_end_segno = rounddown(end_segno, SEGS_PER_SEC(sbi));
+@@ -1896,7 +1974,9 @@
+ 		else
+ 			submitted += gc_data_segment(sbi, sum->entries, gc_list,
+ 							segno, gc_type,
+-							force_migrate, &plug);
++							force_migrate, &plug,
++							to_ext, alloc_range,
++							no_fallback);
+ 
+ 		stat_inc_gc_seg_count(sbi, data_type, gc_type);
+ 		sbi->gc_reclaimed_segs[sbi->gc_mode]++;
+@@ -1935,6 +2015,7 @@
+ 	unsigned int segno = gc_control->victim_segno;
+ 	int sec_freed = 0, seg_freed = 0, total_freed = 0, total_sec_freed = 0;
+ 	int ret = 0;
++	int source_range = ALLOC_ALL;
+ 	struct cp_control cpc;
+ 	struct gc_inode_list gc_list = {
+ 		.ilist = LIST_HEAD_INIT(gc_list.ilist),
+@@ -1955,6 +2036,40 @@
+ 
+ 	cpc.reason = __get_cp_reason(sbi);
+ gc_more:
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++	if (F2FS_OPTION(sbi).ext_start && sbi->hi.main.len &&
++	    sbi->hi.ext.len && gc_control->victim_segno == NULL_SEGNO) {
++		struct f2fs_hybrid_info *hi = &sbi->hi;
++		unsigned int main_pct = (u64)hi->main.free * 100 /
++					hi->main.len;
++		unsigned int ext_pct = (u64)hi->ext.free * 100 /
++					hi->ext.len;
++
++		if (main_pct <= hi->free_ratio &&
++		    ext_pct > hi->free_ratio)
++			gc_control->dir = MAIN2EXT;
++		else if (ext_pct <= hi->free_ratio &&
++			 main_pct > hi->free_ratio)
++			gc_control->dir = EXT2MAIN;
++		else
++			gc_control->dir = UNSPEC;
++	} else
++#endif
++		gc_control->dir = UNSPEC;
++	if (gc_control->dir == MAIN2EXT)
++		source_range = ALLOC_MAIN;
++	else if (gc_control->dir == EXT2MAIN)
++		source_range = ALLOC_EXT;
++	else
++		source_range = ALLOC_ALL;
++	/*
++	 * A cross-region move must complete synchronously.  The background
++	 * path only dirties migrated pages; their later writeback would lose
++	 * the chosen alloc_range and could put the data back into the source
++	 * region, consuming the very space GC is trying to reclaim.
++	 */
++	if (gc_control->dir == MAIN2EXT || gc_control->dir == EXT2MAIN)
++		gc_type = FG_GC;
+ 	sbi->skipped_gc_rwsem = 0;
+ 	if (unlikely(!(sbi->sb->s_flags & SB_ACTIVE))) {
+ 		ret = -EINVAL;
+@@ -1995,7 +2110,8 @@
+ 		ret = 0;
+ 		goto stop;
+ 	}
+-	ret = __get_victim(sbi, &segno, gc_type, gc_control->one_time);
++	ret = __get_victim(sbi, &segno, gc_type, gc_control->one_time,
++			   source_range);
+ 	if (ret) {
+ 		/* allow to search victim from sections has pinned data */
+ 		if (ret == -ENODATA && gc_type == FG_GC &&
+@@ -2008,7 +2124,7 @@
+ 
+ 	seg_freed = do_garbage_collect(sbi, segno, &gc_list, gc_type,
+ 				gc_control->should_migrate_blocks,
+-				gc_control->one_time);
++				gc_control->one_time, gc_control->dir);
+ 	if (seg_freed < 0)
+ 		goto stop;
+ 
+@@ -2156,7 +2272,8 @@
+ 		if (IS_CURSEC(sbi, GET_SEC_FROM_SEG(sbi, segno)))
+ 			continue;
+ 
+-		do_garbage_collect(sbi, segno, &gc_list, FG_GC, true, false);
++		do_garbage_collect(sbi, segno, &gc_list, FG_GC, true, false,
++				   UNSPEC);
+ 		put_gc_inode(&gc_list);
+ 
+ 		if (!dry_run && get_valid_blocks(sbi, segno, true))
+diff --git a/fs/f2fs/hybrid.c b/fs/f2fs/hybrid.c
+--- a/fs/f2fs/hybrid.c
++++ b/fs/f2fs/hybrid.c
+@@ -4,11 +4,10 @@
+  *
+  * The structure layout, the block-device query commands and the allocation
+  * range policy are recovered from the stock f72a Image BTF and arm64
+- * instructions.  The original segment allocator/GC integration is not
+- * reproduced here: enabling ext_start without those paths would advertise a
+- * feature whose data placement is not implemented.  Mount therefore rejects
+- * a non-zero ext_start unless f2fs.hybrid_experimental=1 is given, and even
+- * then the geometry is diagnostic only.
++ * instructions.  The allocator uses four extension cursors and range-bound
++ * LFS allocation; GC selects victims from one region and migrates data to the
++ * other.  A non-zero ext_start needs either hardware support (sd ioctl or the
++ * dm queue flag) or f2fs.hybrid_experimental=1 as an explicit bring-up force.
+  */
+ #include <linux/blkdev.h>
+ #include <linux/fs.h>
+@@ -16,75 +15,27 @@
+ #include <linux/module.h>
+ 
+ #include "f2fs.h"
+-
+-#define F2FS_HYBRID_QUERY_CAP		0xfffc0000U
+-#define F2FS_HYBRID_QUERY_EXT_AVAIL	0xffff0000U
+-#define F2FS_HYBRID_QUERY_MAIN_AVAIL	0xfffe0000U
+-#define F2FS_HYBRID_QUEUE_FLAG_BIT	32
++#include "segment.h"
+ 
+ static bool hybrid_experimental;
+ module_param(hybrid_experimental, bool, 0644);
+ MODULE_PARM_DESC(hybrid_experimental,
+-		 "allow hybrid=%u mounts for geometry diagnostics only (default: off)");
+-
+-static int f2fs_query_disk(struct block_device *bdev, unsigned int cmd,
+-			   u32 *out)
+-{
+-	struct gendisk *disk;
+-
+-	if (!bdev || !bdev->bd_disk)
+-		return -ENODEV;
+-	disk = bdev->bd_disk;
+-	if (!disk->fops || !disk->fops->ioctl)
+-		return -ENOTTY;
+-
+-	return disk->fops->ioctl(bdev, 0, cmd, (unsigned long)out);
+-}
++		 "force hybrid= mounts when the device does not report support (default: off)");
+ 
+ bool f2fs_hw_support_hybrid(struct f2fs_sb_info *sbi)
+ {
+ 	struct block_device *bdev = sbi->sb->s_bdev;
+ 	struct request_queue *q;
+-	u32 flag = 0;
+-	int ret;
+-
+-	ret = f2fs_query_disk(bdev, F2FS_HYBRID_QUERY_CAP, &flag);
+-	if (!ret && flag)
+-		return true;
+-
+-	q = bdev ? bdev->bd_queue : NULL;
+-	if (q && test_bit(F2FS_HYBRID_QUEUE_FLAG_BIT, &q->queue_flags))
+-		return true;
+-
+-	return false;
+-}
+-
+-void f2fs_hw_hybrid_get_avail(struct f2fs_sb_info *sbi, u32 *main_avail,
+-			      u32 *ext_avail)
+-{
+-	struct block_device *bdev = sbi->sb->s_bdev;
+-	u32 ext = 0, main = 0;
+-	int ret;
+-
+-	*main_avail = 0;
+-	*ext_avail = 0;
+-
+-	/* The stock helper is only meaningful before ext_start is selected. */
+-	if (F2FS_OPTION(sbi).ext_start)
+-		return;
+-
+-	ret = f2fs_query_disk(bdev, F2FS_HYBRID_QUERY_EXT_AVAIL, &ext);
+-	if (ret)
+-		return;
+-	ret = f2fs_query_disk(bdev, F2FS_HYBRID_QUERY_MAIN_AVAIL, &main);
+-	if (ret)
+-		return;
+-
+-	/* Stock shifts both answers left by 18 bits before publishing them. */
+-	*ext_avail = ext << 18;
+-	*main_avail = main << 18;
+-
+-	f2fs_info(sbi, "hybrid avail: main=%u ext=%u", *main_avail, *ext_avail);
++
++	/*
++	 * The capability is published by the block driver as a queue flag.
++	 * Do not call the private ioctl here: sd_ioctl() answers with
++	 * put_user(), which cannot write to a kernel stack buffer.
++	 */
++	if (!bdev)
++		return false;
++	q = bdev_get_queue(bdev);
++	return q && test_bit(QUEUE_FLAG_HYBRID, &q->queue_flags);
+ }
+ 
+ static unsigned int f2fs_hybrid_pct(unsigned int used, unsigned int total)
+@@ -107,6 +58,9 @@
+ 		return ALLOC_ALL;
+ 	if (!hi->main.len || !hi->ext.len)
+ 		return ALLOC_ALL;
++	/* Node blocks stay in the ordinary main area; only data is migrated. */
++	if (!is_data)
++		return ALLOC_MAIN;
+ 
+ 	main_free = f2fs_hybrid_pct(hi->main.free, hi->main.len);
+ 	ext_free = f2fs_hybrid_pct(hi->ext.free, hi->ext.len);
+@@ -128,6 +82,82 @@
+ 	return ALLOC_MAIN;
+ }
+ 
++static void __f2fs_hybrid_count_free(struct f2fs_sb_info *sbi,
++		struct f2fs_die_info *die)
++{
++	unsigned int i, segs, free = 0;
++
++	segs = die->len >> sbi->log_blocks_per_seg;
++	for (i = 0; i < segs; i++) {
++		if (!test_bit(die->start_segno + i, FREE_I(sbi)->free_segmap))
++			free++;
++	}
++	die->free_segs = free;
++	die->free = free << sbi->log_blocks_per_seg;
++}
++
++void f2fs_hybrid_refresh_free(struct f2fs_sb_info *sbi)
++{
++	struct f2fs_hybrid_info *hi = &sbi->hi;
++
++	if (!F2FS_OPTION(sbi).ext_start || !hi->main.len || !hi->ext.len)
++		return;
++
++	__f2fs_hybrid_count_free(sbi, &hi->main);
++	__f2fs_hybrid_count_free(sbi, &hi->ext);
++}
++
++void f2fs_hybrid_update_seg(struct f2fs_sb_info *sbi, unsigned int segno,
++			    bool alloc)
++{
++	struct f2fs_hybrid_info *hi = &sbi->hi;
++	struct f2fs_die_info *die;
++	unsigned int segs;
++
++	if (!F2FS_OPTION(sbi).ext_start || !hi->main.len || !hi->ext.len)
++		return;
++
++	if (segno >= hi->main.start_segno &&
++	    segno < hi->main.start_segno +
++			(hi->main.len >> sbi->log_blocks_per_seg))
++		die = &hi->main;
++	else if (segno >= hi->ext.start_segno &&
++		 segno < hi->ext.start_segno +
++			(hi->ext.len >> sbi->log_blocks_per_seg))
++		die = &hi->ext;
++	else
++		return;
++
++	segs = die->len >> sbi->log_blocks_per_seg;
++	if (alloc) {
++		if (die->free_segs)
++			die->free_segs--;
++	} else {
++		if (die->free_segs < segs)
++			die->free_segs++;
++	}
++	die->free = die->free_segs << sbi->log_blocks_per_seg;
++}
++
++bool f2fs_hybrid_seg_in_range(struct f2fs_sb_info *sbi, unsigned int segno,
++			      int range)
++{
++	struct f2fs_hybrid_info *hi = &sbi->hi;
++
++	if (!F2FS_OPTION(sbi).ext_start || !hi->main.len || !hi->ext.len)
++		return true;
++
++	if (range == ALLOC_MAIN)
++		return segno >= hi->main.start_segno &&
++		       segno < hi->main.start_segno +
++				(hi->main.len >> sbi->log_blocks_per_seg);
++	if (range == ALLOC_EXT)
++		return segno >= hi->ext.start_segno &&
++		       segno < hi->ext.start_segno +
++				(hi->ext.len >> sbi->log_blocks_per_seg);
++	return true;
++}
++
+ void f2fs_disable_hybrid(struct f2fs_sb_info *sbi, const char *reason)
+ {
+ 	if (!F2FS_OPTION(sbi).ext_start)
+@@ -152,11 +182,21 @@
+ 		return 0;
+ 	}
+ 
+-	if (!hybrid_experimental) {
+-		f2fs_err(sbi,
+-			 "hybrid allocation backend is not implemented; refusing ext_start=%u",
+-			 ext_start);
+-		return -EOPNOTSUPP;
++	/*
++	 * The hardware query is authoritative.  hybrid_experimental is only a
++	 * force switch for bring-up devices (loop images, engineering units),
++	 * never a way to silently bypass the capability check.
++	 */
++	if (!f2fs_hw_support_hybrid(sbi)) {
++		if (!hybrid_experimental) {
++			f2fs_err(sbi,
++				 "device does not report hybrid support; refusing ext_start=%u (set f2fs.hybrid_experimental=1 to force)",
++				 ext_start);
++			return -EOPNOTSUPP;
++		}
++		f2fs_warn(sbi,
++			  "forcing hybrid on a device without hybrid support (ext_start=%u)",
++			  ext_start);
+ 	}
+ 
+ 	if (sbi->s_ndevs > 1) {
+@@ -164,8 +204,32 @@
+ 		return -EINVAL;
+ 	}
+ 
++	if (f2fs_sb_has_blkzoned(sbi)) {
++		f2fs_err(sbi, "hybrid not supported on zoned devices");
++		return -EOPNOTSUPP;
++	}
++
++	/*
++	 * The hybrid allocator searches the free-segment bitmap per segment.
++	 * With multi-segment sections a MAIN/EXT boundary can split a section
++	 * and GC can cross it.  Keep the feature on the verified single-segment
++	 * section geometry until section-aligned allocation is implemented.
++	 */
++	if (sbi->segs_per_sec > 1) {
++		f2fs_err(sbi,
++			 "hybrid requires single-segment sections (segs_per_sec=%u)",
++			 sbi->segs_per_sec);
++		return -EOPNOTSUPP;
++	}
++
+ 	main_blkaddr = SM_I(sbi)->main_blkaddr;
+-	total_blocks = (u64)SM_I(sbi)->segment_count << log_seg;
++	/*
++	 * The hybrid range is a slice of the main area, not of the whole
++	 * filesystem: segment_count also covers SB/CP/SIT/NAT/SSA.  Using it
++	 * here would let ext.len run past MAIN_SEGS and make the free-bitmap
++	 * walk read bits that do not belong to the main area.
++	 */
++	total_blocks = (u64)SM_I(sbi)->main_segments << log_seg;
+ 	main_end = (u64)main_blkaddr + total_blocks;
+ 	start_blk = main_blkaddr;
+ 	end_blk = main_end > U32_MAX ? U32_MAX : (block_t)main_end;
+@@ -233,8 +297,10 @@
+ 	hi->main_new_seg_ratio = 0;
+ 	hi->ext_new_seg_ratio = 0;
+ 
+-	f2fs_warn(sbi,
+-		  "hybrid geometry accepted for diagnostics only: main=%u+%llu ext=%u+%llu; allocation/GC integration is inactive",
++	f2fs_hybrid_refresh_free(sbi);
++
++	f2fs_info(sbi,
++		  "hybrid geometry accepted: main=%u+%llu ext=%u+%llu; allocation/GC active",
+ 		  hi->main.start, (unsigned long long)hi->main.len,
+ 		  hi->ext.start, (unsigned long long)hi->ext.len);
+ 	return 0;
+diff --git a/fs/f2fs/super.c b/fs/f2fs/super.c
+--- a/fs/f2fs/super.c
++++ b/fs/f2fs/super.c
+@@ -1353,10 +1353,12 @@
+ 				return -EINVAL;
+ 			if (ext_start < 0)
+ 				return -EINVAL;
+-			if (ext_start && !f2fs_hw_support_hybrid(sbi)) {
+-				f2fs_err(sbi, "device does not support hybrid");
+-				return -EOPNOTSUPP;
+-			}
++			/*
++			 * Capability is checked once in f2fs_init_hybrid(), after
++			 * the segment manager exists and the force switch can be
++			 * applied.  Checking here would reject bring-up devices
++			 * before f2fs.hybrid_experimental=1 has any effect.
++			 */
+ 			F2FS_OPTION(sbi).ext_start = ext_start;
+ 			break;
+ 		}
+@@ -4855,6 +4857,17 @@
+ 		f2fs_err(sbi, "Failed to initialize hybrid UFS (%d)", err);
+ 		goto free_sm;
+ 	}
++#ifdef CONFIG_F2FS_FS_HYBRID_UFS
++	if (F2FS_OPTION(sbi).ext_start) {
++		err = f2fs_init_ext_cursegs(sbi);
++		if (err) {
++			f2fs_err(sbi,
++				 "Failed to initialize hybrid ext curseg (%d)",
++				 err);
++			goto free_sm;
++		}
++	}
++#endif
+ 	err = f2fs_build_node_manager(sbi);
+ 	if (err) {
+ 		f2fs_err(sbi, "Failed to initialize F2FS node manager (%d)",
+diff --git a/fs/f2fs/sysfs.c b/fs/f2fs/sysfs.c
+--- a/fs/f2fs/sysfs.c
++++ b/fs/f2fs/sysfs.c
+@@ -1133,6 +1133,32 @@
+ NM_INFO_RW_ATTR(vip_file_enable, vip.enabled);
+ #endif
+ #ifdef CONFIG_F2FS_FS_HYBRID_UFS
++static ssize_t hybrid_large_file_threshold_show(struct f2fs_attr *a,
++		struct f2fs_sb_info *sbi, char *buf)
++{
++	return sysfs_emit(buf, "%llu\n",
++		(unsigned long long)READ_ONCE(sbi->hi.large_file_threshold));
++}
++
++static ssize_t hybrid_large_file_threshold_store(struct f2fs_attr *a,
++		struct f2fs_sb_info *sbi, const char *buf, size_t count)
++{
++	unsigned long long val;
++	int ret;
++
++	ret = kstrtoull(skip_spaces(buf), 0, &val);
++	if (ret)
++		return ret;
++	WRITE_ONCE(sbi->hi.large_file_threshold, val);
++	return count;
++}
++
++static struct f2fs_attr f2fs_attr_hybrid_large_file_threshold = {
++	.attr = {.name = "hybrid_large_file_threshold", .mode = 0644 },
++	.show = hybrid_large_file_threshold_show,
++	.store = hybrid_large_file_threshold_store,
++};
++
+ F2FS_RW_ATTR(F2FS_SBI, f2fs_sb_info, hybrid_free_ratio, hi.free_ratio);
+ F2FS_RW_ATTR(F2FS_SBI, f2fs_sb_info, hybrid_gc_threshold, hi.gc_threshold);
+ F2FS_RW_ATTR(F2FS_SBI, f2fs_sb_info, hybrid_main_new_seg_ratio,
+@@ -1324,6 +1350,7 @@
+ #ifdef CONFIG_F2FS_FS_HYBRID_UFS
+ 	ATTR_LIST(hybrid_free_ratio),
+ 	ATTR_LIST(hybrid_gc_threshold),
++	ATTR_LIST(hybrid_large_file_threshold),
+ 	ATTR_LIST(hybrid_main_new_seg_ratio),
+ 	ATTR_LIST(hybrid_ext_new_seg_ratio),
+ #endif
+diff --git a/fs/f2fs/data.c b/fs/f2fs/data.c
+--- a/fs/f2fs/data.c
++++ b/fs/f2fs/data.c
+@@ -1426,7 +1426,7 @@
+ 	set_summary(&sum, dn->nid, dn->ofs_in_node, ni.version);
+ 	old_blkaddr = dn->data_blkaddr;
+ 	err = f2fs_allocate_data_block(sbi, NULL, old_blkaddr,
+-				&dn->data_blkaddr, &sum, seg_type, NULL);
++				&dn->data_blkaddr, &sum, seg_type, NULL, false);
+ 	if (err)
+ 		return err;
+ 
+@@ -2782,7 +2782,9 @@
+ 		f2fs_i_compr_blocks_update(inode, fio->compr_blocks - 1, false);
+ 
+ 	/* LFS mode write path */
+-	f2fs_outplace_write_data(&dn, fio);
++	err = f2fs_outplace_write_data(&dn, fio);
++	if (err)
++		goto out_writepage;
+ 	trace_f2fs_do_write_data_page(folio, OPU);
+ 	set_inode_flag(inode, FI_APPEND_WRITE);
+ 	if (atomic_commit)
+diff --git a/fs/f2fs/inline.c b/fs/f2fs/inline.c
+--- a/fs/f2fs/inline.c
++++ b/fs/f2fs/inline.c
+@@ -156,6 +156,7 @@
+ 	};
+ 	struct node_info ni;
+ 	int dirty, err;
++	bool was_hot = false;
+ 
+ 	if (!f2fs_exist_data(dn->inode))
+ 		goto clear_out;
+@@ -193,8 +194,26 @@
+ 	/* write data page to try to make data consistent */
+ 	set_page_writeback(page);
+ 	fio.old_blkaddr = dn->data_blkaddr;
++	was_hot = is_inode_flag_set(dn->inode, FI_HOT_DATA);
+ 	set_inode_flag(dn->inode, FI_HOT_DATA);
+-	f2fs_outplace_write_data(dn, &fio);
++	err = f2fs_outplace_write_data(dn, &fio);
++	if (err) {
++		/*
++		 * The data block was not committed.  Keep the inline data
++		 * and FI_INLINE_DATA, release the reserved NEW_ADDR block,
++		 * and redirty the page so the conversion can be retried.
++		 */
++		f2fs_truncate_data_blocks_range(dn, 1);
++		if (!was_hot)
++			clear_inode_flag(dn->inode, FI_HOT_DATA);
++		if (dirty) {
++			inode_dec_dirty_pages(dn->inode);
++			f2fs_remove_dirty_inode(dn->inode);
++			set_page_dirty(page);
++		}
++		f2fs_put_dnode(dn);
++		return err;
++	}
+ 	f2fs_wait_on_page_writeback(page, DATA, true, true);
+ 	if (dirty) {
+ 		inode_dec_dirty_pages(dn->inode);
+diff --git a/fs/f2fs/compress.c b/fs/f2fs/compress.c
+--- a/fs/f2fs/compress.c
++++ b/fs/f2fs/compress.c
+@@ -1287,6 +1287,7 @@
+ 	unsigned int last_index = cc->cluster_size - 1;
+ 	loff_t psize;
+ 	int i, err;
++	int write_err = 0;
+ 	bool quota_inode = IS_NOQUOTA(inode);
+ 
+ 	/* we should bypass data pages to proceed the kworker jobs */
+@@ -1402,8 +1403,8 @@
+ 
+ 		cc->cpages[i - 1] = NULL;
+ 		fio.submitted = 0;
+-		f2fs_outplace_write_data(&dn, &fio);
+-		if (unlikely(!fio.submitted)) {
++		write_err = f2fs_outplace_write_data(&dn, &fio);
++		if (unlikely(write_err || !fio.submitted)) {
+ 			cancel_cluster_writeback(cc, cic, i);
+ 
+ 			/* To call fscrypt_finalize_bounce_page */
+@@ -1465,7 +1466,7 @@
+ 	}
+ 	page_array_free(sbi, cc->cpages, cc->nr_cpages);
+ 	cc->cpages = NULL;
+-	return -EAGAIN;
++	return write_err ? write_err : -EAGAIN;
+ }
+ 
+ void f2fs_compress_write_end_io(struct bio *bio, struct page *page)

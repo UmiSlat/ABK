@@ -1,0 +1,88 @@
+diff --git a/fs/f2fs/hybrid.c b/fs/f2fs/hybrid.c
+--- a/fs/f2fs/hybrid.c
++++ b/fs/f2fs/hybrid.c
+@@ -141,10 +141,10 @@
+ int f2fs_init_hybrid(struct f2fs_sb_info *sbi)
+ {
+ 	struct f2fs_hybrid_info *hi = &sbi->hi;
+-	struct f2fs_dev_info *dev;
++	struct f2fs_dev_info *dev = NULL;
+ 	unsigned int ext_start = F2FS_OPTION(sbi).ext_start;
+-	block_t main_blkaddr;
+-	u64 main_len, ext_len;
++	block_t main_blkaddr, start_blk, end_blk;
++	u64 main_end, total_blocks, main_len, ext_len;
+ 	unsigned int log_seg = sbi->log_blocks_per_seg;
+ 
+ 	if (!ext_start) {
+@@ -159,26 +159,49 @@
+ 		return -EOPNOTSUPP;
+ 	}
+ 
+-	if (sbi->s_ndevs != 1 || !sbi->devs) {
++	if (sbi->s_ndevs > 1) {
+ 		f2fs_err(sbi, "hybrid not supported on multidev");
+ 		return -EINVAL;
+ 	}
+ 
+-	dev = &sbi->devs[0];
+ 	main_blkaddr = SM_I(sbi)->main_blkaddr;
+-
+-	if (ext_start <= dev->start_blk || ext_start >= dev->end_blk) {
++	total_blocks = (u64)SM_I(sbi)->segment_count << log_seg;
++	main_end = (u64)main_blkaddr + total_blocks;
++	start_blk = main_blkaddr;
++	end_blk = main_end > U32_MAX ? U32_MAX : (block_t)main_end;
++
++	/*
++	 * A normal single-device, non-zoned mount may not allocate sbi->devs;
++	 * f2fs_scan_devices() also leaves s_ndevs at 0 on that path.  Only
++	 * s_ndevs > 1 is a real multidev mount.  Never require devs just to
++	 * run the diagnostic path.
++	 */
++	if (sbi->devs) {
++		dev = &sbi->devs[0];
++		if (dev->start_blk > start_blk)
++			start_blk = dev->start_blk;
++		if (dev->end_blk && dev->end_blk < end_blk)
++			end_blk = dev->end_blk;
++	}
++
++	if (start_blk >= end_blk) {
++		f2fs_err(sbi, "invalid hybrid geometry [0x%x,0x%x]",
++			 start_blk, end_blk);
++		return -EINVAL;
++	}
++	if (ext_start <= start_blk || ext_start >= end_blk) {
+ 		f2fs_err(sbi, "invalid hybrid 0x%x vs [0x%x,0x%x], disable hybrid",
+-			 ext_start, dev->start_blk, dev->end_blk);
+-		return -EINVAL;
+-	}
++			 ext_start, start_blk, end_blk);
++		return -EINVAL;
++	}
++	/* start_blk >= main_blkaddr, so the subtraction below cannot underflow. */
+ 	if ((ext_start - main_blkaddr) & (sbi->blocks_per_seg - 1)) {
+ 		f2fs_err(sbi, "hybrid boundary is not segment aligned");
+ 		return -EINVAL;
+ 	}
+ 
+-	main_len = (u64)ext_start - dev->start_blk;
+-	ext_len = (u64)dev->end_blk - ext_start;
++	main_len = (u64)ext_start - start_blk;
++	ext_len = (u64)end_blk - ext_start;
+ 	if (main_len < (u64)sbi->blocks_per_seg * 8 ||
+ 	    ext_len < (u64)sbi->blocks_per_seg * 8) {
+ 		f2fs_err(sbi, "hybrid region is too small");
+@@ -186,8 +209,9 @@
+ 	}
+ 
+ 	memset(hi, 0, sizeof(*hi));
+-	hi->main.start = dev->start_blk;
+-	hi->main.start_segno = (dev->start_blk - main_blkaddr) >> log_seg;
++	hi->main.start = start_blk;
++	hi->main.start_segno = start_blk > main_blkaddr ?
++		(start_blk - main_blkaddr) >> log_seg : 0;
+ 	hi->main.len = main_len;
+ 	hi->main.free = main_len;
+ 	hi->main.free_segs = main_len >> log_seg;

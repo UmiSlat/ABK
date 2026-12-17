@@ -1,0 +1,113 @@
+ABK HyperOS 4 storage parity v3 -- local build evidence
+=======================================================
+
+Date        : 2026-11-26; revised 2026-11-30
+Base        : ACK android15-6.6 339c7c85511e9c6df8d67e7e06ff111a246a40b8
+Source tree : /home/oceanslat/abk-piano-port-20261021
+Build dir   : /home/oceanslat/abk-piano-port-build-20261021
+Compiler    : Ubuntu clang 18.1.8
+Binutils    : ld.lld-18, llvm-ar-18, llvm-nm-18, llvm-objcopy-18
+
+Configured:
+  CONFIG_F2FS_VIP_FILE=y
+  CONFIG_F2FS_FS_HYBRID_UFS=y
+  CONFIG_SCSI_BATCH_UNMAP=y
+  CONFIG_F2FS_IOSTAT=y
+  CONFIG_QUOTA=y
+  CONFIG_LTO_CLANG_THIN=y
+
+Patch apply check on a clean 339c worktree:
+  0001-erofs-lz4-oem-parity.patch              OK
+  0002-f2fs-vip-oem.patch                     OK
+  0003-scsi-bounded-batch-unmap.patch         OK
+  0004-f2fs-oem-layout-hybrid-contract.patch  OK
+  0005-f2fs-vip-reload-fix.patch              OK
+  0006-f2fs-hybrid-geometry-fix.patch         OK
+  Result: 16 files changed, 440 insertions(+), 3 deletions(-)
+
+2026-11-30 review fixes:
+  0001: reject a bare lz4asm.support (str == NULL) before strcmp; default 32.
+  0005: restore FI_VIP_FILE from the registry regardless of enabled;
+        f2fs_is_vip_file() consults the registry instead of requiring the flag.
+  0006: allow sbi->devs == NULL on single-device non-zoned mounts; derive
+        main bounds from main_blkaddr + segment_count; avoid unsigned underflow
+        in main.start_segno.  BTF checks do not cover this runtime geometry.
+
+Device test (2026-11-30):
+  A 512 MB f2fs loop image on haotian is a normal single non-zoned device.
+  f2fs_scan_devices() returns early and leaves sbi->s_ndevs == 0 and
+  sbi->devs == NULL.  The original 0006 check `s_ndevs != 1` therefore
+  rejected the mount with "hybrid not supported on multidev" before any
+  geometry check.  Fixed 0006 to reject only `s_ndevs > 1`; 0 (single
+  non-zoned) and 1 (single zoned / allocated devs) are allowed.
+  Rebuilt test Image SHA-256:
+  5039c2c34d623eccd6710b71696ed4970595e38c4bc8aa0557202c16046f26c4
+  Test AK3 SHA-256:
+  eba90b44d672bacc4643dec4df11320ae0f11b5de89df7cac0486fe14dfca36e
+
+FastDiscard audit (2026-11-30):
+  0003 already encodes one descriptor per bio (8 + 16*N), bounded by VPD
+  max UNMAP LBA count/descriptor count, matching the OEM payload path.
+  OEM sd_config_discard only enables batching when fastdiscard_enable==1
+  from a xiaomi_fastdiscard_info object reached via ufs_hba+0x14e8; the
+  allocator/owner was not established, no module implements the vendor
+  hooks, and the original haotian boot log shows 24 FASTDISCARD debug 0.
+  haotian UFS reports max_discard_segments=16, so 0003 batches there;
+  piano's original VPD reported 1 and falls back to single range.
+  Decision: do not port the OEM private object/gate/sysfs.
+
+Known gate (2026-11-30):
+  hybrid= mount option calls f2fs_hw_support_hybrid() before f2fs_init_hybrid().
+  This package does not port the OEM UFS/block capability provider
+  (0xfffc0000 / queue flag bit 32), so sd_ioctl returns -ENOTTY and the mount
+  is rejected with "device does not support hybrid".  The 0006 geometry path
+  is therefore unreachable on a real device until a test-only bypass is added
+  or the block/UFS query is ported.
+
+Compile:
+  make O=<build> ARCH=arm64 CC=clang-18 LD=ld.lld-18 AR=llvm-ar-18 \
+       NM=llvm-nm-18 OBJCOPY=llvm-objcopy-18 OBJDUMP=llvm-objdump-18 \
+       STRIP=llvm-strip-18 Image -j$(nproc)
+  Result: rc=0, Image generated.
+
+Image:
+  arch/arm64/boot/Image
+  SHA-256 b8c3217b83027305769b2e7a1f381f38ab96352bf117fbade9cde4c4d58b5803
+  Size    38,529,536 bytes
+
+BTF (pahole -F btf on the linked vmlinux):
+  f2fs_sb_info          4920, hi @4728 (192)
+  f2fs_mount_info        512, ext_start @372, cold_perm_ext_cnt @376,
+                             cold_perm_exts[128] @377
+  f2fs_inode_info       1480, cold_flag @1464, task_flag @1468, dst_flag @1472
+  f2fs_io_info           128, alloc_range @120
+  discard_cmd_control   8424, undiscard buckets @8368/8372/8376
+  f2fs_nm_info           424, vip @376 (48)
+  victim_sel_policy       72, alloc_range @68
+  f2fs_gc_control         72, dir @64
+  f2fs_hybrid_info       192
+  f2fs_die_info           72
+
+Hybrid ratios/thresholds:
+  left at 0 in f2fs_init_hybrid(), matching stock f2fs_scan_devices which
+  zeroes the whole hi block; the original values are runtime sysfs knobs.
+
+Image strings present:
+  lz4asm.support
+  implace margin
+  vip_file_enable
+  hybrid=%u
+  hybrid_free_ratio
+  hybrid_die_info
+  changing hybrid value
+  hybrid not supported on multidev
+  VIP: initialized
+  VIP feature disabled
+
+Notes:
+  - This is a vanilla ACK validation build. It does NOT contain SukiSU/SUSFS
+    or the ABK GitHub Actions integration and must not be flashed as-is.
+  - The local vmlinux.symvers was produced by an incremental build and has
+    zero CRCs for rebuilt translation units; final export-CRC verification
+    must be done in the complete ABK build. The patches add no EXPORT_SYMBOL
+    and do not change exported function signatures.
