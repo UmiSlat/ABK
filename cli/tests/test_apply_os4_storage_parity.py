@@ -60,10 +60,36 @@ class ApplyOs4StorageParityTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             repo = Path(d)
             head = init_dummy_repo(repo)
-            res = run_script(repo, "CONFIG_F2FS_VIP_FILE=y\n")
+            res = run_script(
+                repo,
+                "CONFIG_F2FS_VIP_FILE=y\n",
+                expected_base="339c7c85511e9c6df8d67e7e06ff111a246a40b8",
+            )
             self.assertNotEqual(res.returncode, 0)
             self.assertIn(head, res.stderr)
             self.assertIn("339c7c85511e9c6df8d67e7e06ff111a246a40b8", res.stderr)
+
+    def test_rejects_non_6_6_kernel_tree_without_expected_base(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            init_dummy_repo(repo)
+            (repo / "Makefile").write_text("VERSION = 6\nPATCHLEVEL = 1\nSUBLEVEL = 118\n", encoding="utf-8")
+            res = run_script(repo, "CONFIG_F2FS_VIP_FILE=y\n")
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("Linux 6.6", res.stderr)
+
+    def test_accepts_shallow_6_6_tree_from_external_cwd(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            init_dummy_repo(repo)
+            (repo / "Makefile").write_text("VERSION = 6\nPATCHLEVEL = 6\nSUBLEVEL = 118\n", encoding="utf-8")
+            # Passes Makefile check and copies repo/.git/index cleanly even when cwd != repo,
+            # failing later at strict git apply on missing kernel files.
+            res = run_script(repo, "CONFIG_F2FS_VIP_FILE=y\n")
+            self.assertNotEqual(res.returncode, 0)
+            self.assertNotIn("Linux 6.6", res.stderr)
+            self.assertNotIn("cp:", res.stderr)
+            self.assertIn("fs/f2fs/Kconfig", res.stderr)
 
     def test_accepts_descendant_commit_after_feature_modules(self):
         with tempfile.TemporaryDirectory() as d:

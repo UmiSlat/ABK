@@ -8,7 +8,7 @@ fi
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 patch_dir="$script_dir/../patches/os4-storage-parity"
-expected_base="${OS4_STORAGE_EXPECTED_BASE:-339c7c85511e9c6df8d67e7e06ff111a246a40b8}"
+expected_base="${OS4_STORAGE_EXPECTED_BASE:-}"
 
 # Match the custom-option step's last-assignment-wins behavior, including
 # explicit "is not set" lines. Never evaluate configuration text as shell code.
@@ -79,9 +79,23 @@ if [ "$git_root" != "$common_root" ]; then
   exit 1
 fi
 actual_base=$(git -C "$common_root" rev-parse --verify 'HEAD^{commit}')
-if ! git -C "$common_root" merge-base --is-ancestor "$expected_base" "$actual_base" 2>/dev/null; then
-  echo "::error::OS4 storage parity patches require common HEAD ($actual_base) to descend from $expected_base." >&2
-  exit 1
+if [ -n "$expected_base" ]; then
+  if ! git -C "$common_root" merge-base --is-ancestor "$expected_base" "$actual_base" 2>/dev/null; then
+    echo "::error::OS4 storage parity patches require common HEAD ($actual_base) to descend from $expected_base." >&2
+    exit 1
+  fi
+else
+  makefile="$common_root/Makefile"
+  if [ ! -f "$makefile" ]; then
+    echo "::error::OS4 storage parity patches require a Linux 6.6 common kernel tree (missing Makefile)." >&2
+    exit 1
+  fi
+  k_ver=$(sed -n 's/^VERSION[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$makefile" | head -n 1)
+  k_patchlevel=$(sed -n 's/^PATCHLEVEL[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$makefile" | head -n 1)
+  if [ "$k_ver" != "6" ] || [ "$k_patchlevel" != "6" ]; then
+    echo "::error::OS4 storage parity patches require a Linux 6.6 common kernel tree (got ${k_ver:-unknown}.${k_patchlevel:-unknown})." >&2
+    exit 1
+  fi
 fi
 
 for i in "${!patches[@]}"; do
@@ -104,6 +118,10 @@ done
 tmp_index=$(mktemp)
 trap 'rm -f "$tmp_index"' EXIT
 index_path=$(git -C "$common_root" rev-parse --git-path index)
+case "$index_path" in
+  /*) ;;
+  *) index_path="$common_root/$index_path" ;;
+esac
 cp "$index_path" "$tmp_index"
 GIT_INDEX_FILE="$tmp_index" git -C "$common_root" add -u
 for patch in "${patches[@]}"; do
