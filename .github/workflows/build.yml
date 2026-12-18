@@ -1696,7 +1696,7 @@ jobs:
             fi
           fi
 
-          if [ "$ABK_KSU_VARIANT" == "Official" ] || [ "$ABK_KSU_VARIANT" == "SukiSU" ] || [ "$ABK_KSU_VARIANT" == "BakaSU" ]; then
+          if [ "$ABK_KSU_VARIANT" == "Official" ] || [ "$ABK_KSU_VARIANT" == "SukiSU" ] || [ "$ABK_KSU_VARIANT" == "BakaSU" ] || [ "$ABK_KSU_VARIANT" == "SukiSU-Builtin" ]; then
             CURRENT_SUB="$ABK_SUB_LEVEL"
             if [[ ! "$CURRENT_SUB" =~ ^[0-9]+$ ]]; then
               CURRENT_SUB=99999
@@ -2790,6 +2790,8 @@ jobs:
           # CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG is not set
           # CONFIG_KSU_SUSFS_OPEN_REDIRECT is not set
           # CONFIG_KSU_SUSFS_SUS_MAP is not set
+          # CONFIG_KSU_SUSFS_INLINE_HOOK is not set
+          # CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER is not set
           EOF
           fi
 
@@ -2852,6 +2854,7 @@ jobs:
           EOF
           if [ "${{ inputs.ksu_variant }}" == "SukiSU-Builtin" ]; then
             echo "CONFIG_KSU_SUSFS_INLINE_HOOK=y" >> "$DEFCONFIG"
+            echo "CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y" >> "$DEFCONFIG"
           fi
 
       - name: 配置内核名称

@@ -79,8 +79,8 @@ if [ "$git_root" != "$common_root" ]; then
   exit 1
 fi
 actual_base=$(git -C "$common_root" rev-parse --verify 'HEAD^{commit}')
-if [ "$actual_base" != "$expected_base" ]; then
-  echo "::error::OS4 storage parity patches require common HEAD $expected_base; got $actual_base." >&2
+if ! git -C "$common_root" merge-base --is-ancestor "$expected_base" "$actual_base" 2>/dev/null; then
+  echo "::error::OS4 storage parity patches require common HEAD ($actual_base) to descend from $expected_base." >&2
   exit 1
 fi
 

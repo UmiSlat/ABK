@@ -65,6 +65,18 @@ class ApplyOs4StorageParityTest(unittest.TestCase):
             self.assertIn(head, res.stderr)
             self.assertIn("339c7c85511e9c6df8d67e7e06ff111a246a40b8", res.stderr)
 
+    def test_accepts_descendant_commit_after_feature_modules(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            base = init_dummy_repo(repo)
+            (repo / "extra.txt").write_text("feature module commit\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "extra.txt"], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "ABK module"], check=True)
+            # Passes ancestor check and fails later at git apply (missing kernel files), not HEAD check.
+            res = run_script(repo, "CONFIG_F2FS_VIP_FILE=y\n", expected_base=base)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertNotIn("descend from", res.stderr)
+
     def test_script_patch_list_and_hashes_match_archive(self):
         text = SCRIPT.read_text(encoding="utf-8")
         self.assertNotIn("0001-erofs-lz4-oem-parity.patch", text)
