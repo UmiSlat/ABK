@@ -1063,7 +1063,18 @@ jobs:
       - name: 备份基准 defconfig
         run: cp "$DEFCONFIG" "$DEFCONFIG.orig"
 
+      - name: 检查模块构建 Python
+        id: check-module-python
+        run: |
+          if command -v python3 >/dev/null 2>&1 && python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'; then
+            echo "使用系统 $(python3 --version)"
+            echo "needs_setup=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "needs_setup=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: 设置模块构建 Python
+        if: runner.environment == 'github-hosted' || steps.check-module-python.outputs.needs_setup == 'true'
         uses: actions/setup-python@v6
         with:
           python-version: "3.11"
