@@ -26,7 +26,7 @@ git apply .github/patches/os4-storage-parity/0009-sd-dm-hybrid-query.patch
 ```
 
 - 正式顺序固定为：`0001`-`0006` → `0008` → `0009`。`0004` 假设 `0002`/`0003` 已应用，`0005`/`0006` 假设 `0004` 已应用；`0008` 依赖 `0001`-`0006`，`0009` 在 `0008` 之后。
-- `0007-test-only-hybrid-bypass.patch` **仅用于一次性 loop 镜像测试**：必须在 `0001`-`0006` 之后、`0008` 之前应用（`0008` 会改动 `fs/f2fs/hybrid.c`，之后再打 0007 会冲突），测试顺序为 `0001`-`0006` → `0007` → `0008` → `0009`；它让 `hybrid_experimental=1` 时绕过 OEM UFS/块层能力查询；**不要带进正式包或真实 `/data` 环境**。原始 `.105` 测试补丁的 hunk 头多算了一行导致 `git apply` 报 corrupt patch，本分支已修正 hunk 头（补丁内容未变），`git apply --check` 通过。
+- `0007-test-only-hybrid-bypass.patch` **仅用于不应用 `0008` 时的旧版 `0001`-`0006` 一次性 loop 镜像测试**：与 `0008` 双向互斥（`0008` 重写了 `fs/f2fs/hybrid.c` 第 16–90 行并已自带 `f2fs.hybrid_experimental=1` 显式旁路），因此带 `0008` 测试时直接走 `0001`-`0006` → `0008` → `0009`，不要叠用 `0007`；它让 `hybrid_experimental=1` 时绕过 OEM UFS/块层能力查询；**不要带进正式包或真实 `/data` 环境**。原始 `.105` 测试补丁的 hunk 头多算了一行导致 `git apply` 报 corrupt patch，本分支已修正 hunk 头（补丁内容未变），`git apply --check` 通过。
 - 若目标树已经包含其中某项（例如某些设备基线已带 EROFS OEM v2），跳过对应补丁，不要重复应用。若上下文有差异，先 `git apply --check`，必要时用 `git apply --3way`，并保留冲突处的原厂字段/函数。
 
 ## 文件
@@ -54,7 +54,7 @@ git apply .github/patches/os4-storage-parity/0009-sd-dm-hybrid-query.patch
 
 ## 已验证的范围
 
-- **补丁重放检查（2026-12-17）**：在干净 ACK `339c7c855` 临时索引上按 `0001`-`0006` → `0008` → `0009` 顺序逐条 `git apply --cached` 验证通过；`0001`-`0006` → `0007` 测试顺序也通过（0007 在 0008 之后会冲突，见上）。
+- **补丁重放检查（2026-12-17）**：在干净 ACK `339c7c855` 临时索引上按 `0001`-`0006` → `0008` → `0009` 顺序逐条 `git apply --cached` 验证通过；`0001`-`0006` → `0007` 测试顺序也通过（`0007` 与 `0008` 双向互斥，见上）。
 - **parity v3（0001-0006）**：在干净 `339c7c855` 上逐条 `git apply --check` 通过；本地 ACK 编译通过；`verify-layout.sh` 15 项全部 `OK`（历史 Image 校验记录见包内 `build-evidence.txt`，不要用原包 README/MANIFEST 中相互不一致的 Image SHA 作为判定值）。
 - **设备验证（2026-11-30，haotian / 旧 v3test2）**：0002 VIP ioctl 注册/注销成功、`vip_file_enable=1`；0005 关闭/重载/再开启后 `block_rq_issue` 从 `be` 变 `rt`；0006 在 512MB loop 上合法 `hybrid=0x2000` 挂载成功、越界/不对齐返回 `-EINVAL`。
 - **v8 / v8.1（0001-0006 + 0008 + 0009）**：
